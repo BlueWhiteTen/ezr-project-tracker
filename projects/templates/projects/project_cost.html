@@ -1421,13 +1421,13 @@ async function toggleMelamine(pk,mel){
     document.getElementById(`total-${pk}`).textContent='£'+parseFloat(d.line_total).toFixed(2);
     const ucSpan=document.getElementById(`uc-${pk}`);
     if(ucSpan) ucSpan.textContent='£'+parseFloat(d.unit_cost).toFixed(2);
-    const ucInput=document.querySelector(`#cl-${pk} td:nth-child(6) input`);
+    const ucInput=document.getElementById(`uc-input-${pk}`);
     if(ucInput) ucInput.value=parseFloat(d.unit_cost).toFixed(2);
     // Mutually exclusive with No Deck — reflect the server's resolved state
-    const noDeckCb=document.querySelector(`#cl-${pk} td:nth-child(4) input`);
+    const noDeckCb=document.querySelector(`#cl-${pk} td:nth-child(5) input`);
     if(noDeckCb) noDeckCb.checked=d.no_deck;
     // Update description text
-    const descEl=document.querySelector(`#cl-${pk} td:nth-child(2)`);
+    const descEl=document.querySelector(`#cl-${pk} td:nth-child(3)`);
     const label = d.no_deck ? 'No Deck' : (d.melamine ? 'Melamine' : 'Chipboard');
     if(descEl) descEl.textContent=descEl.textContent.replace(/\((Melamine|Chipboard|No Deck)\)/, `(${label})`);
     recalcFromDOM();
@@ -1441,13 +1441,13 @@ async function toggleNoDeck(pk,noDeck){
     document.getElementById(`total-${pk}`).textContent='£'+parseFloat(d.line_total).toFixed(2);
     const ucSpan=document.getElementById(`uc-${pk}`);
     if(ucSpan) ucSpan.textContent='£'+parseFloat(d.unit_cost).toFixed(2);
-    const ucInput=document.querySelector(`#cl-${pk} td:nth-child(6) input`);
+    const ucInput=document.getElementById(`uc-input-${pk}`);
     if(ucInput) ucInput.value=parseFloat(d.unit_cost).toFixed(2);
     // Mutually exclusive with Melamine — reflect the server's resolved state
-    const melCb=document.querySelector(`#cl-${pk} td:nth-child(3) input`);
+    const melCb=document.querySelector(`#cl-${pk} td:nth-child(4) input`);
     if(melCb) melCb.checked=d.melamine;
     // Update description text
-    const descEl=document.querySelector(`#cl-${pk} td:nth-child(2)`);
+    const descEl=document.querySelector(`#cl-${pk} td:nth-child(3)`);
     const label = d.no_deck ? 'No Deck' : (d.melamine ? 'Melamine' : 'Chipboard');
     if(descEl) descEl.textContent=descEl.textContent.replace(/\((Melamine|Chipboard|No Deck)\)/, `(${label})`);
     recalcFromDOM();
