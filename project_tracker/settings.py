@@ -166,6 +166,11 @@ CACHES = {'default': {
 }}
 
 
+# ── File storage on disk ─────────────────────────────────────────────────────
+# When set, uploaded photos/documents are saved as files here instead of inside the database.
+# Leave empty to keep the old behaviour (everything in the database).
+FILE_STORE_ROOT = os.environ.get('FILE_STORE_ROOT', '')
+
 # ── Uploads ───────────────────────────────────────────────────────────────────
 # Per-file limits are enforced in projects/views/utils.py (check_upload).
 # Keep Django's own ceiling a little above the biggest allowed file (video).

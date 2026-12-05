@@ -1,4 +1,5 @@
 from django.db import models
+from .fields import StoredBinaryField
 from django.contrib.auth.models import User
 
 
@@ -237,7 +238,7 @@ class Message(models.Model):
     sender    = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_messages')
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_messages')
     text      = models.TextField(blank=True)
-    photo_data = models.BinaryField(null=True, blank=True)
+    photo_data = StoredBinaryField(null=True, blank=True)
     photo_mime = models.CharField(max_length=100, blank=True)
     file_name = models.CharField(max_length=200, blank=True)
     thumbs_up_by = models.ManyToManyField(User, related_name='thumbs_up_messages', blank=True)
@@ -354,7 +355,7 @@ class TodoItem(models.Model):
 class TeamMessage(models.Model):
     user      = models.ForeignKey(User, on_delete=models.CASCADE, related_name='team_messages')
     text      = models.TextField(blank=True)
-    photo_data = models.BinaryField(null=True, blank=True)
+    photo_data = StoredBinaryField(null=True, blank=True)
     photo_mime = models.CharField(max_length=100, blank=True)
     file_name = models.CharField(max_length=200, blank=True)
     thumbs_up_by = models.ManyToManyField(User, related_name='thumbs_up_team_messages', blank=True)
@@ -463,7 +464,7 @@ class InstallationReport(models.Model):
 class ReportPhoto(models.Model):
     report    = models.ForeignKey(InstallationReport, on_delete=models.CASCADE, related_name='photos')
     image     = models.ImageField(upload_to='report_photos/', null=True, blank=True)
-    file_data = models.BinaryField(null=True, blank=True)
+    file_data = StoredBinaryField(null=True, blank=True)
     file_mime = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     caption   = models.CharField(max_length=200, blank=True)
@@ -473,7 +474,7 @@ class ReportPhoto(models.Model):
 
 class SurveyPhoto(models.Model):
     project   = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='survey_photos')
-    file_data = models.BinaryField(null=True, blank=True)
+    file_data = StoredBinaryField(null=True, blank=True)
     file_mime = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
@@ -490,7 +491,7 @@ class SurveyPhoto(models.Model):
 class SatisfactionNote(models.Model):
     report    = models.ForeignKey(InstallationReport, on_delete=models.CASCADE, related_name='satisfaction_notes')
     file      = models.FileField(upload_to='satisfaction_notes/', null=True, blank=True)
-    file_data = models.BinaryField(null=True, blank=True)
+    file_data = StoredBinaryField(null=True, blank=True)
     file_mime = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     caption   = models.CharField(max_length=200, blank=True)
@@ -692,7 +693,7 @@ class ProjectDocument(models.Model):
     project      = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='documents')
     file         = models.FileField(upload_to='project_docs/', null=True, blank=True)
     # DB storage for production (no filesystem needed)
-    file_data    = models.BinaryField(null=True, blank=True)
+    file_data    = StoredBinaryField(null=True, blank=True)
     file_mime    = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     name         = models.CharField(max_length=200)
@@ -715,7 +716,7 @@ class SupplierDocument(models.Model):
         ('other',      'Other'),
     ]
     supplier     = models.ForeignKey('Supplier', on_delete=models.CASCADE, related_name='documents')
-    file_data    = models.BinaryField(null=True, blank=True)
+    file_data    = StoredBinaryField(null=True, blank=True)
     file_mime    = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     name         = models.CharField(max_length=200)
@@ -1239,7 +1240,7 @@ class FittingNote(models.Model):
     title          = models.CharField(max_length=200)
     products       = models.ManyToManyField(Product, related_name='fitting_notes', blank=True)
     templates      = models.ManyToManyField(PickingTemplate, related_name='fitting_notes', blank=True)
-    file_data      = models.BinaryField(null=True, blank=True)
+    file_data      = StoredBinaryField(null=True, blank=True)
     file_mime      = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     notes          = models.TextField(blank=True)
@@ -1261,7 +1262,7 @@ class QuotePhoto(models.Model):
     generated, photos whose codes appear in the costing are auto-suggested."""
     title          = models.CharField(max_length=200)
     codes          = models.TextField(blank=True, help_text="Comma or space separated product codes")
-    file_data      = models.BinaryField(null=True, blank=True)
+    file_data      = StoredBinaryField(null=True, blank=True)
     file_mime      = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     uploaded_by    = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
@@ -1394,7 +1395,7 @@ class QuoteAttachedPhoto(models.Model):
     """A photo manually uploaded to a specific quote, with size and order."""
     SIZE_CHOICES = [('small','Small'),('medium','Medium'),('large','Large')]
     quote        = models.ForeignKey(ProjectQuote, on_delete=models.CASCADE, related_name='attached_photos')
-    file_data    = models.BinaryField(null=True, blank=True)
+    file_data    = StoredBinaryField(null=True, blank=True)
     file_mime    = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     size         = models.CharField(max_length=10, choices=SIZE_CHOICES, default='medium')
@@ -1492,7 +1493,7 @@ class ProjectFittingFile(models.Model):
     """A drawing/file added to ONE job's Fitting Notes page (not part of the shared library)."""
     project   = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='fitting_files')
     title     = models.CharField(max_length=200)
-    file_data = models.BinaryField(null=True, blank=True)
+    file_data = StoredBinaryField(null=True, blank=True)
     file_mime = models.CharField(max_length=100, blank=True)
     file_original_name = models.CharField(max_length=200, blank=True)
     uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
