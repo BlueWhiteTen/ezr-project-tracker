@@ -85,6 +85,7 @@ def customer_address_import(request):
         wb = openpyxl.load_workbook(f, data_only=True, read_only=True)
         ws = wb.active
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('customers.py: handled error')
         return JsonResponse({'error': f'Could not read file: {e}'}, status=400)
 
     postcode_re = re.compile(r'^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$', re.IGNORECASE)
@@ -240,6 +241,7 @@ def customer_import(request):
             created += 1
         return JsonResponse({'ok': True, 'created': created, 'skipped': skipped})
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('customers.py: handled error')
         return JsonResponse({'error': str(e)}, status=400)
 
 
@@ -548,6 +550,7 @@ def customer_create(request):
         )
         return JsonResponse({'id': c.pk, 'name': c.name, 'created': True})
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('customers.py: handled error')
         return JsonResponse({'error': str(e)}, status=400)
 
 

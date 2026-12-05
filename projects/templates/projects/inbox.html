@@ -488,7 +488,7 @@ async function pollConversation(){
     box.scrollTop = box.scrollHeight;
   }catch(e){ /* network blip — just try again next interval */ }
 }
-setInterval(pollConversation, 3000);
+setInterval(function(){ if(!document.hidden) pollConversation(); }, 3000);
 {% endif %}
 
 // ── Drag & drop a photo/PDF onto the message box to attach it ───────────────

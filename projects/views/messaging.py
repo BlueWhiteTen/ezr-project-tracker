@@ -25,6 +25,21 @@ from django.contrib.auth.views import (
 )
 
 @login_required
+def pulse(request):
+    """One combined background check for every page: badge counts + any reminders that
+    have just fallen due (replaces separate polling of notifications and reminders)."""
+    import json as _json
+    from .reminders import check_reminders
+    data = _json.loads(notification_count(request).content)
+    try:
+        data['fired'] = _json.loads(check_reminders(request).content).get('fired', [])
+    except Exception:
+        __import__('logging').getLogger('projects').exception('pulse: reminder check failed')
+        data['fired'] = []
+    return JsonResponse(data)
+
+
+@login_required
 def notification_count(request):
     # Excludes type='message' from the bell's count entirely - a new message
     # is now indicated on the EZR Chat / Private Chat nav buttons themselves,

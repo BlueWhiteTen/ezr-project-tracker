@@ -447,7 +447,7 @@ const homeChat = (function(){
 
   if(input) input.addEventListener('keydown', e=>{ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();} });
   scrollBottom();
-  setInterval(poll, 15000);
+  setInterval(function(){ if(!document.hidden) poll(); }, 15000);
   return {send};
 })();
 (function(){
@@ -516,7 +516,7 @@ async function dismissReminder(pk){
     else if(row) row.style.opacity = '1';
   }catch(e){ if(row) row.style.opacity = '1'; }
 }
-setInterval(syncReminders, 15000);
+setInterval(function(){ if(!document.hidden) syncReminders(); }, 15000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden) syncReminders(); });
 window.addEventListener('focus', syncReminders);
 
@@ -786,7 +786,7 @@ async function syncTodos(){
     if(r.ok){ const d = await r.json(); if(d.ok) applySync(d.items); }
   }catch(e){} finally{ _syncBusy = false; }
 }
-setInterval(syncTodos, 8000);
+setInterval(function(){ if(!document.hidden) syncTodos(); }, 8000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden) syncTodos(); });
 window.addEventListener('focus', syncTodos);
 

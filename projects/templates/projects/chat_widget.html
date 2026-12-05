@@ -603,7 +603,7 @@ if('Notification' in window && Notification.permission === 'default'){
 })();
 
 updateBadges();
-setInterval(pollAll, 8000);
+setInterval(function(){ if(!document.hidden) pollAll(); }, 8000);
 
 // ── Drag & drop a photo/PDF onto the message box to attach it ───────────────
 function setupFileDrop(row, input, onPicked){

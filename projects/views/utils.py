@@ -316,3 +316,29 @@ def _picking_locked_response(pl):
 
 def _can_edit_prices(user):
     return user.is_staff
+
+
+# ── Upload safety checks ──────────────────────────────────────────────────────
+BLOCKED_UPLOAD_EXTENSIONS = {
+    'exe', 'bat', 'cmd', 'com', 'scr', 'msi', 'dll', 'js', 'jse', 'vbs', 'vbe', 'ps1',
+    'sh', 'jar', 'php', 'html', 'htm', 'svg', 'hta', 'lnk', 'reg',
+}
+UPLOAD_LIMITS_MB = {'document': 30, 'photo': 25, 'video': 150}
+
+
+def check_upload(f, kind='document'):
+    """Return an error message if an uploaded file looks unsafe or too big, else None.
+
+    kind: 'document' (default), 'photo' (images and PDF only up to 25 MB), or 'video'.
+    Blocks program/script/web-page file types, and applies a size limit."""
+    name = (getattr(f, 'name', '') or '').strip()
+    ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+    if ext in BLOCKED_UPLOAD_EXTENSIONS:
+        return f'Files of type .{ext} are not allowed.'
+    mime = (getattr(f, 'content_type', '') or '').lower()
+    if kind == 'photo' and mime.startswith('video/'):
+        kind = 'video'
+    limit = UPLOAD_LIMITS_MB.get(kind, 30)
+    if getattr(f, 'size', 0) > limit * 1024 * 1024:
+        return f'{name or "File"} is too large (max {limit} MB).'
+    return None

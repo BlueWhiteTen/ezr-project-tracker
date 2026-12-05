@@ -10,7 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-local-dev-only-change-in-production')
 DEBUG = os.environ.get('DEBUG', 'false').lower() == 'true'
 ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', '*').split(',')
-ALLOWED_HOSTS += ['web-production-1dde3.up.railway.app', 'ezrshelvingtracker.uk', 'www.ezrshelvingtracker.uk', 'localhost', '127.0.0.1']
+ALLOWED_HOSTS += ['ezrshelvingtracker.uk', 'www.ezrshelvingtracker.uk', 'localhost', '127.0.0.1']
 
 # Cookies/redirects should only be forced secure when not running locally —
 # DEBUG is the simplest signal we have for "this is local dev, not Railway".
@@ -18,19 +18,18 @@ SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 SECURE_SSL_REDIRECT = not DEBUG
 
-# Trust Railway / reverse proxy headers
+# Trust reverse proxy headers
 CSRF_TRUSTED_ORIGINS = [
     h for h in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if h
 ]
 CSRF_TRUSTED_ORIGINS += [
-    'https://web-production-1dde3.up.railway.app',
     'https://ezrshelvingtracker.uk',
     'https://www.ezrshelvingtracker.uk',
     'http://localhost:8000',
     'http://127.0.0.1:8000',
 ]
 
-# Tell Django it's behind a proxy (Railway uses HTTPS proxy)
+# Tell Django it's behind a proxy (nginx on the droplet terminates HTTPS)
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
@@ -165,3 +164,63 @@ CACHES = {'default': {
     'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
     'LOCATION': os.path.join(_tf.gettempdir(), 'ezr_django_cache'),
 }}
+
+
+# ── Uploads ───────────────────────────────────────────────────────────────────
+# Per-file limits are enforced in projects/views/utils.py (check_upload).
+# Keep Django's own ceiling a little above the biggest allowed file (video).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024   # non-file form data
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024    # bigger files spool to disk
+
+# ── Error logging and crash emails ────────────────────────────────────────────
+# Set ERROR_EMAIL on the server (comma separated) to get an email whenever a page crashes.
+_err_emails = [e.strip() for e in os.environ.get('ERROR_EMAIL', '').split(',') if e.strip()]
+ADMINS = [('EZR Tracker admin', e) for e in _err_emails]
+SERVER_EMAIL = os.environ.get('SERVER_EMAIL', DEFAULT_FROM_EMAIL)
+
+_log_dir = Path(os.environ.get('LOG_DIR', '/var/log/ezr'))
+_file_ok = False
+try:
+    _log_dir.mkdir(parents=True, exist_ok=True)
+    _t = _log_dir / '.w'
+    _t.write_text('x')
+    _t.unlink()
+    _file_ok = True
+except Exception:
+    _file_ok = False
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'std': {'format': '%(asctime)s %(levelname)s %(name)s: %(message)s'},
+    },
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler', 'formatter': 'std'},
+        'mail_admins': {
+            'level': 'ERROR',
+            'class': 'django.utils.log.AdminEmailHandler',
+            'include_html': False,
+        },
+        **({'file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': str(_log_dir / 'ezr_errors.log'),
+            'maxBytes': 5 * 1024 * 1024,
+            'backupCount': 5,
+            'level': 'WARNING',
+            'formatter': 'std',
+        }} if _file_ok else {}),
+    },
+    'loggers': {
+        'django.request': {
+            'handlers': ['console'] + (['file'] if _file_ok else []) + (['mail_admins'] if ADMINS else []),
+            'level': 'ERROR',
+            'propagate': False,
+        },
+        'projects': {
+            'handlers': ['console'] + (['file'] if _file_ok else []),
+            'level': 'WARNING',
+            'propagate': False,
+        },
+    },
+}

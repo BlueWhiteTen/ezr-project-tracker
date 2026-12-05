@@ -66,6 +66,7 @@ urlpatterns = [
     path('board/',                        views.board_view,            name='board_view'),
     path('customer/<str:name>/',          views.customer_history,      name='customer_history'),
     path('notifications/',                views.notifications_view,    name='notifications'),
+    path('api/pulse/',                    views.pulse,                 name='pulse'),
     path('notifications/count/',          views.notification_count,    name='notification_count'),
     path('notifications/<int:pk>/dismiss/', views.notification_dismiss, name='notification_dismiss'),
     path('messages/',                     views.inbox,                 name='inbox'),

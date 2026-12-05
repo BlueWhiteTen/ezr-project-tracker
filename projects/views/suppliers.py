@@ -14,7 +14,7 @@ import json
 
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence, SupplierDocument, SupplierContact
 from ..forms import RegisterForm, ProjectForm
-from .utils import require_feature
+from .utils import require_feature, check_upload
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -103,6 +103,7 @@ def supplier_address_import(request):
         wb = openpyxl.load_workbook(f, data_only=True, read_only=True)
         ws = wb.active
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('suppliers.py: handled error')
         return JsonResponse({'error': f'Could not read file: {e}'}, status=400)
 
     postcode_re = re.compile(r'^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$', re.IGNORECASE)
@@ -208,6 +209,7 @@ def supplier_import(request):
         wb = openpyxl.load_workbook(f, data_only=True)
         ws = wb.active
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('suppliers.py: handled error')
         return JsonResponse({'error': f'Could not read file: {e}'}, status=400)
 
     rows = list(ws.iter_rows(values_only=True))
@@ -354,6 +356,9 @@ def supplier_documents(request, pk):
         f = request.FILES.get('file')
         if not f:
             return JsonResponse({'error': 'No file'}, status=400)
+        err = check_upload(f, 'document')
+        if err:
+            return JsonResponse({'error': err}, status=400)
         try:
             import mimetypes
             mime = f.content_type or mimetypes.guess_type(f.name)[0] or 'application/octet-stream'
@@ -379,6 +384,7 @@ def supplier_documents(request, pk):
                 'uploaded_at': timezone.localtime(doc.uploaded_at).strftime('%d %b %Y, %H:%M'),
             })
         except Exception as e:
+            __import__('logging').getLogger('projects').exception('suppliers.py: handled error')
             return JsonResponse({'error': str(e)}, status=400)
     return JsonResponse({'error': 'POST required'}, status=405)
 

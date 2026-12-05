@@ -15,7 +15,7 @@ import json
 
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence, QuoteShareLink
 from ..forms import RegisterForm, ProjectForm
-from .utils import (_calc_sell_price, require_feature, _client_ip, cost_buying_parts)
+from .utils import (_calc_sell_price, require_feature, _client_ip, cost_buying_parts, check_upload)
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -570,6 +570,9 @@ def quote_photo_attach(request, pk):
     f = request.FILES.get('file')
     if not f:
         return JsonResponse({'error': 'No file'}, status=400)
+    err = check_upload(f, 'photo')
+    if err:
+        return JsonResponse({'error': err}, status=400)
     photo = QuoteAttachedPhoto.objects.create(
         quote=quote,
         file_data=f.read(),
@@ -638,6 +641,9 @@ def quote_photo_upload(request):
     f = request.FILES.get('file')
     if not f:
         return JsonResponse({'error': 'Photo required'}, status=400)
+    err = check_upload(f, 'photo')
+    if err:
+        return JsonResponse({'error': err}, status=400)
     if not title:
         title = f.name
     photo = QuotePhoto.objects.create(

@@ -497,6 +497,7 @@ def template_import_excel(request):
             sort += 1
         return JsonResponse({'ok': True, 'id': tmpl.pk, 'count': sort})
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('picking.py: handled error')
         return JsonResponse({'error': str(e)}, status=400)
 
 

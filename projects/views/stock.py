@@ -15,7 +15,7 @@ import json
 
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence, ProductPriceChange
 from ..forms import RegisterForm, ProjectForm
-from .utils import require_feature
+from .utils import require_feature, check_upload
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -32,6 +32,9 @@ def project_documents(request, pk):
         f = request.FILES.get('file')
         if not f:
             return JsonResponse({'error': 'No file'}, status=400)
+        err = check_upload(f, 'document')
+        if err:
+            return JsonResponse({'error': err}, status=400)
         try:
             import mimetypes
             mime = f.content_type or mimetypes.guess_type(f.name)[0] or 'application/octet-stream'
@@ -57,6 +60,7 @@ def project_documents(request, pk):
                 'ext': f.name.split('.')[-1].upper(),
             })
         except Exception as e:
+            __import__('logging').getLogger('projects').exception('stock.py: handled error')
             return JsonResponse({'error': str(e)}, status=500)
     docs = project.documents.select_related('uploaded_by').all()
     result = []
@@ -549,6 +553,7 @@ def stock_import(request):
             count += 1
         return JsonResponse({'ok': True, 'count': count, 'deactivated': deactivated})
     except Exception as e:
+        __import__('logging').getLogger('projects').exception('stock.py: handled error')
         return JsonResponse({'error': str(e)}, status=400)
 
 

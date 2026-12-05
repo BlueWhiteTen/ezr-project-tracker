@@ -19,3 +19,9 @@ Thumbs.db
 .idea/
 __pycache__/
 *.pyc
+
+# Local-only data (never commit)
+*.sqlite3
+products from sage.xlsx
+*.xlsx
+*.bak

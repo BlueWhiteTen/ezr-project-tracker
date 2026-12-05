@@ -14,6 +14,7 @@ import json
 
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence, SurveyPhoto
 from ..forms import RegisterForm, ProjectForm
+from .utils import check_upload
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -55,6 +56,10 @@ def install_report(request, pk):
 
         # Handle photo uploads
         for photo in request.FILES.getlist('photos'):
+            err = check_upload(photo, 'photo')
+            if err:
+                messages.error(request, err)
+                continue
             ReportPhoto.objects.create(
                 report=report,
                 file_data=photo.read(),
@@ -64,15 +69,19 @@ def install_report(request, pk):
             )
 
         # Handle satisfaction note upload (PDF or photo)
-        if 'satisfaction_note' in request.FILES:
-            f = request.FILES['satisfaction_note']
-            SatisfactionNote.objects.create(
-                report=report,
-                file_data=f.read(),
-                file_mime=f.content_type or '',
-                file_original_name=f.name,
-                caption=request.POST.get('sat_caption', '')
-            )
+        f = request.FILES.get('satisfaction_note')
+        if f:
+            err = check_upload(f, 'photo')
+            if err:
+                messages.error(request, err)
+            else:
+                SatisfactionNote.objects.create(
+                    report=report,
+                    file_data=f.read(),
+                    file_mime=f.content_type or '',
+                    file_original_name=f.name,
+                    caption=request.POST.get('sat_caption', '')
+                )
         messages.success(request, 'Report saved.')
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept',''):
             return JsonResponse({'ok': True})
@@ -121,6 +130,9 @@ def report_photo_upload(request, pk):
     report, _ = InstallationReport.objects.get_or_create(project=project)
     created = []
     for photo in request.FILES.getlist('photos'):
+        err = check_upload(photo, 'photo')
+        if err:
+            return JsonResponse({'ok': False, 'error': err}, status=400)
         p = ReportPhoto.objects.create(
             report=report,
             file_data=photo.read(),
@@ -143,6 +155,9 @@ def report_sat_upload(request, pk):
     f = request.FILES.get('satisfaction_note')
     if not f:
         return JsonResponse({'error': 'No file'}, status=400)
+    err = check_upload(f, 'photo')
+    if err:
+        return JsonResponse({'error': err}, status=400)
     note = SatisfactionNote.objects.create(
         report=report,
         file_data=f.read(),
@@ -220,6 +235,9 @@ def survey_photos(request, pk):
     if request.method == 'POST':
         created = []
         for f in request.FILES.getlist('survey_photos'):
+            err = check_upload(f, 'photo')
+            if err:
+                return JsonResponse({'ok': False, 'error': err}, status=400)
             data, mime, name = f.read(), f.content_type or '', f.name
             if mime.startswith('image/') and mime not in ('image/gif', 'image/svg+xml'):
                 # Safety net for older browsers: shrink big photos on the server too (max 1600px, JPEG)
@@ -460,6 +478,9 @@ def fitting_note_upload(request):
     product_ids = request.POST.getlist('product_ids')
     if not f:
         return JsonResponse({'error': 'File required'}, status=400)
+    err = check_upload(f, 'document')
+    if err:
+        return JsonResponse({'error': err}, status=400)
     if not title:
         title = f.name
     mime = f.content_type or ''

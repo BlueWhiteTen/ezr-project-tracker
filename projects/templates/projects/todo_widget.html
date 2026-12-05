@@ -343,7 +343,7 @@ async function syncTodos(){
     if(r.ok){ const d = await r.json(); if(d.ok) applySync(d.items); }
   }catch(e){} finally{ _syncBusy = false; }
 }
-setInterval(syncTodos, 8000);
+setInterval(function(){ if(!document.hidden) syncTodos(); }, 8000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden) syncTodos(); });
 window.addEventListener('focus', syncTodos);
 

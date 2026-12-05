@@ -125,6 +125,7 @@ def create_superuser_once(request):
                     )
                 return HttpResponse(f"<h2>✅ Done! <a href='/login/'>Click here to log in</a></h2>")
             except Exception as e:
+                __import__('logging').getLogger('projects').exception('auth.py: handled error')
                 return HttpResponse(f"<h2>Error: {e}</h2>", status=500)
     html = f"""<!DOCTYPE html><html><head><title>Setup</title>
     <style>body{{font-family:Arial;background:#1a1a1a;color:#fff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}

@@ -361,7 +361,7 @@ async function pollTeamChat(){
     box.scrollTop = box.scrollHeight;
   }catch(e){ /* network blip — just try again next interval */ }
 }
-setInterval(pollTeamChat, 3000);
+setInterval(function(){ if(!document.hidden) pollTeamChat(); }, 3000);
 
 document.getElementById('chat-input').addEventListener('keydown', e=>{
   const dd = document.getElementById('mention-dd');
