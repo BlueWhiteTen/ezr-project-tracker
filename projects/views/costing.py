@@ -264,33 +264,9 @@ def project_cost(request, pk, cost_pk=None):
             'description': prod.description if prod else '—',
             'in_stock': float(prod.quantity) if prod and prod.is_active else None,
         })
-    # ── Weight estimate from the picking reference ──
-    ITEM_WEIGHTS = {
-        'BTP48':2.0,'BTP60':2.3,'BTP72':2.7,'BTP84':3.2,'BTP96':3.6,'BTP108':4.1,'BTP120':4.5,
-        'TP48':2.0,'TP60':2.3,'TP72':2.7,'TP84':3.2,'TP96':3.6,'TP108':4.1,'TP120':4.5,
-        'TPC12':0.5,'TPC15':0.5,'TPC18':0.6,'TPC21':0.8,'TPC24':0.9,'TPC27':1.0,'TPC30':1.2,'TPC36':1.3,
-        'TFCL36':1.6,'TFCL39.5':1.6,'TFCL48':2.0,
-        'TFCV24':1.4,'TFCV30':1.4,'TFCV36':1.5,'TFCV39.5':1.6,'TFCV43.5':1.8,'TFCV48':2.0,
-        'TBC36':1.5,'TBC39.5':1.8,'TBC48':2.0,
-        'TWB36':2.2,'TWB39.5':3.2,'TWB48':3.2,'TWB60':3.8,'TWB66':4.2,'TWB72':4.6,
-        'TCTB18':0.6,'TCTB24':0.8,'TCTB30':1.0,'TCTB36':1.2,
-        'SB18':0.6,'SB24':0.8,'SB30':1.0,'SB36':1.2,
-        'FP':0.1,'SMFOOT':0.12,'TFP':0.01,
-    }
-    import re as _re_wt
-    total_weight = 0.0
-    for code, qty in picking_ref.items():
-        cu = code.upper()
-        prod = Product.objects.filter(code__iexact=code).first()
-        desc = prod.description if prod else ''
-        if desc and _re_wt.search(r'CHIPBOARD|MELAMINE|MFC|TIMBER DECK|BOARD', desc, _re_wt.I):
-            m = _re_wt.match(r'^\s*(\d+)\s*[xX]\s*(\d+)', desc)
-            if m:
-                sqft = (int(m.group(1)) * int(m.group(2))) / 92903.04
-                total_weight += sqft * float(qty)
-        elif cu in ITEM_WEIGHTS:
-            total_weight += ITEM_WEIGHTS[cu] * float(qty)
-    total_weight = round(total_weight, 1)
+    # ── Weight estimate: Stock weights first, then the built-in table (see estimate_cost_weight) ──
+    _w = estimate_cost_weight(list(lines), picking_ref)
+    total_weight, weight_missing = _w['total'], _w['missing']
 
     # Comparison table across all options on this project, and pricing
     # flags for the option currently being viewed — both reuse the same
@@ -356,7 +332,7 @@ def project_cost(request, pk, cost_pk=None):
         'markup_amount': round(markup_amount, 2),
         'sell_price': round(sell_price, 2),
         'margin': round(margin, 1),
-        'total_weight': total_weight,
+        'total_weight': total_weight, 'weight_missing': weight_missing,
         'chipboard_price': chipboard,
         'melamine_price': melamine_p,
         'chipboard_18mm_price': chip18,
@@ -877,7 +853,8 @@ def project_cost_stock_reference(request, cost_pk):
             'description': prod.description if prod else '—',
             'in_stock': float(prod.quantity) if prod and prod.is_active else None,
         })
-    return JsonResponse({'ok': True, 'picking_ref': enriched})
+    _w = estimate_cost_weight(lines, picking_ref)
+    return JsonResponse({'ok': True, 'picking_ref': enriched, 'weight': _w['total'], 'weight_missing': _w['missing']})
 
 
 @login_required
@@ -1046,9 +1023,17 @@ def cost_option_rename(request, pk, cost_pk):
 @login_required
 def project_cost_print(request, pk):
     project = get_object_or_404(Project, pk=pk)
-    cost = project.costs.filter(is_accepted=True).first() or project.costs.first()
+    # ?option=<id> prints the option that was on screen; without it, the approved option
+    # (or the first one) is printed as before.
+    cost = None
+    _opt = request.GET.get('option', '')
+    if _opt.isdigit():
+        cost = project.costs.filter(pk=int(_opt)).first()
+    if cost is None:
+        cost = project.costs.filter(is_accepted=True).first() or project.costs.first()
     if not cost:
         cost, _ = ProjectCost.objects.get_or_create(project=project)
+    show_option = project.costs.count() > 1
     lines = cost.lines.select_related('product').all()
     # Same calculation as the costing page (lines + accessories + fixings).
     buying_total = cost_buying_parts(cost, lines)['buying_total']
@@ -1057,7 +1042,7 @@ def project_cost_print(request, pk):
     goods_sell = buying_total + markup_amount
     margin = (markup_amount / goods_sell * 100) if goods_sell else 0
     return render(request, 'projects/project_cost_print.html', {
-        'project': project, 'cost': cost, 'lines': lines,
+        'project': project, 'cost': cost, 'lines': lines, 'show_option': show_option,
         'buying_total': round(buying_total, 2),
         'markup_amount': round(markup_amount, 2),
         'sell_price': round(sell_price, 2),
@@ -1214,6 +1199,91 @@ def cost_wall_fixings_save(request, pk):
 
 # ── Fitting Notes Library ─────────────────────────────────────────────────────
 
+
+
+# ── Weight estimate ───────────────────────────────────────────────────────────
+# The Stock page is the source of truth for weights. This table is only a fallback for
+# Trimline parts whose Stock record has no weight yet.
+WEIGHT_FALLBACKS = {
+    'BTP48':2.0,'BTP60':2.3,'BTP72':2.7,'BTP84':3.2,'BTP96':3.6,'BTP108':4.1,'BTP120':4.5,
+    'TP48':2.0,'TP60':2.3,'TP72':2.7,'TP84':3.2,'TP96':3.6,'TP108':4.1,'TP120':4.5,
+    'TPC12':0.5,'TPC15':0.5,'TPC18':0.6,'TPC21':0.8,'TPC24':0.9,'TPC27':1.0,'TPC30':1.2,'TPC36':1.3,
+    'TFCL36':1.6,'TFCL39.5':1.6,'TFCL48':2.0,
+    'TFCV24':1.4,'TFCV30':1.4,'TFCV36':1.5,'TFCV39.5':1.6,'TFCV43.5':1.8,'TFCV48':2.0,
+    'TBC36':1.5,'TBC39.5':1.8,'TBC48':2.0,
+    'TWB36':2.2,'TWB39.5':3.2,'TWB48':3.2,'TWB60':3.8,'TWB66':4.2,'TWB72':4.6,
+    'TCTB18':0.6,'TCTB24':0.8,'TCTB30':1.0,'TCTB36':1.2,
+    'SB18':0.6,'SB24':0.8,'SB30':1.0,'SB36':1.2,
+    'FP':0.1,'SMFOOT':0.12,'TFP':0.01,
+}
+
+
+def _board_kg_per_sqft(depth_in):
+    """Fallback board weight when Stock has none: 15mm chipboard ~1.0 kg/sq ft, and boards
+    deeper than 24" are 18mm (~1.2 kg/sq ft)."""
+    try:
+        return 1.2 if float(depth_in) > 24 else 1.0
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def ls_picking_reference(lines):
+    """Longspan parts for a set of cost lines {code: qty} (same explosion the picking list uses)."""
+    from ..longspan_data import ls_explode_frame, ls_explode_shelf, ls_explode_trolley
+    ref = {}
+    for line in lines:
+        parts = [p.strip() for p in (line.size or '').split(' x ')]
+        try:
+            if line.line_type == 'ls_frame' and len(parts) == 4:
+                got = ls_explode_frame(int(parts[1]), int(parts[2]), float(line.quantity), parts[3])
+            elif line.line_type == 'ls_shelf' and len(parts) == 3:
+                got = ls_explode_shelf(int(parts[1]), int(parts[2]), float(line.quantity))
+            elif line.line_type == 'ls_trolley' and len(parts) == 2:
+                got = ls_explode_trolley(int(parts[1]), float(line.quantity))
+            else:
+                continue
+        except (ValueError, IndexError):
+            continue
+        for code, q in got.items():
+            ref[code] = ref.get(code, 0) + q
+    return ref
+
+
+def estimate_cost_weight(lines, picking_ref):
+    """Estimated weight (kg) of a costing option, and the codes that had no weight anywhere.
+    Order of trust for every part: its weight on the Stock page, then the built-in table,
+    then (boards only) a size-based estimate. Parts with no weight at all are reported in
+    'missing' and counted as 0, so a gap is visible instead of silent. Covers Trimline and
+    Longspan parts, hanging rails/tubes, fixings and accessories."""
+    import re as _re
+    from .utils import stock_lookup_by_code, resolve_stock_item
+    stock = stock_lookup_by_code()
+    refs = dict(picking_ref)
+    for code, q in ls_picking_reference(lines).items():
+        refs[code] = refs.get(code, 0) + q
+    total, missing = 0.0, []
+    for code, qty in refs.items():
+        qty = float(qty)
+        ns2 = parse_ns2_key(code)
+        if ns2:   # a board that is not stocked: estimate from its size
+            w_in, d_in, _desc = ns2
+            total += float(w_in) * float(d_in) / 144 * _board_kg_per_sqft(d_in) * qty
+            continue
+        item = resolve_stock_item(code, stock)
+        if item and item.weight is not None and float(item.weight) > 0:
+            total += float(item.weight) * qty
+            continue
+        desc = (item.description if item else '') or ''
+        m = _re.match(r'^\s*(\d+)\s*[xX]\s*(\d+)', desc)
+        if m and _re.search(r'CHIPBOARD|MELAMINE|MFC|TIMBER DECK|BOARD', desc, _re.I):
+            sqft = int(m.group(1)) * int(m.group(2)) / 92903.04
+            depth_in = int(m.group(2)) / 25.4
+            total += sqft * _board_kg_per_sqft(depth_in) * qty
+        elif code.upper() in WEIGHT_FALLBACKS:
+            total += WEIGHT_FALLBACKS[code.upper()] * qty
+        elif code not in missing:
+            missing.append(code)
+    return {'total': round(total, 1), 'missing': sorted(missing)}
 
 
 def generate_picking_reference(lines, selected_accessories=None, wall_fixings=0, back_to_back=0, mobile_bases=0):

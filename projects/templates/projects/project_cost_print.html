@@ -49,6 +49,7 @@
   </div>
   <div class="customer-name">{{ project.customer }}</div>
   <div class="location">{{ project.location }}</div>
+  {% if show_option %}<div class="location" style="font-weight:700;">{{ cost.label }}</div>{% endif %}
 </div>
 
 <h2>Cost Lines</h2>

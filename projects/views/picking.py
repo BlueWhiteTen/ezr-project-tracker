@@ -566,14 +566,16 @@ def picking_list_print(request, project_pk):
         if item.item_type == 'stock' and item.product:
             code = item.product.code.upper()
             desc = item.product.description or ''
-            if _re_w.search(r'CHIPBOARD|MELAMINE|MFC|TIMBER DECK|BOARD', desc, _re_w.I):
-                # Board: parse mm dims from description, 1kg per sqft
+            if item.product.weight is not None and float(item.product.weight) > 0:
+                # The Stock page weight always wins, boards included
+                auto_weight += float(item.product.weight) * float(item.quantity)
+            elif _re_w.search(r'CHIPBOARD|MELAMINE|MFC|TIMBER DECK|BOARD', desc, _re_w.I):
+                # Board with no Stock weight yet: size-based estimate, 18mm for depths over 24"
                 m = _re_w.match(r'^\s*(\d+)\s*[xX]\s*(\d+)', desc)
                 if m:
                     sqft = (int(m.group(1)) * int(m.group(2))) / 92903.04
-                    auto_weight += sqft * float(item.quantity)
-            elif item.product.weight is not None:
-                auto_weight += float(item.product.weight) * float(item.quantity)
+                    rate = 1.2 if int(m.group(2)) / 25.4 > 24 else 1.0
+                    auto_weight += sqft * rate * float(item.quantity)
             elif code in ITEM_WEIGHTS:
                 auto_weight += ITEM_WEIGHTS[code] * float(item.quantity)
 

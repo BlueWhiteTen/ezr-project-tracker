@@ -680,6 +680,7 @@ class ProjectDocument(models.Model):
     DOC_TYPES = [
         ('drawing',      'Drawing'),
         ('quote',        'Quote'),
+        ('supplier_quote', "Supplier's quote"),
         ('contract',     'Contract'),
         ('risk_assessment', 'Risk Assessment'),
         ('method_statement', 'Method Statement'),

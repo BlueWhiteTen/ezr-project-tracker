@@ -85,7 +85,7 @@ function renderStagedDocs(){
   uploadBtn.textContent = stagedDocFiles.length > 1 ? `Upload ${stagedDocFiles.length} Documents` : 'Upload Document';
 
   stagedBox.style.display = 'block';
-  const docTypeOptions = [['drawing','Drawing'],['quote','Quote'],['contract','Contract'],['rams','RAMS'],['survey','Survey'],['photo','Photo'],['other','Other']];
+  const docTypeOptions = [['drawing','Drawing'],['quote','Quote'],['supplier_quote',"Supplier's quote"],['contract','Contract'],['risk_assessment','Risk Assessment'],['method_statement','Method Statement'],['survey','Survey'],['photo','Photo'],['other','Other']];
   stagedBox.innerHTML = stagedDocFiles.map((sf, i) => `
     <div style="display:flex;align-items:center;gap:.5rem;padding:.35rem 0;border-bottom:.5px solid var(--bdr);">
       <span style="font-size:.7rem;color:var(--mut);flex-shrink:0;width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${sf.file.name}">${sf.file.name}</span>

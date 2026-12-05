@@ -679,7 +679,8 @@ tr.repriced{background:rgba(245,158,11,.10);}
         <span class="sum-value sum-total" id="sell-price">£{{ sell_price }}</span>
       </div>
       <div class="sum-row"><span class="sum-label">Margin</span><span class="sum-value" id="margin-pct" style="color:var(--grn);">{{ margin }}%</span></div>
-      <div class="sum-row" style="border-top:1px solid var(--bdr);margin-top:.5rem;padding-top:.6rem;"><span class="sum-label">Est. Weight</span><span class="sum-value" style="color:var(--txt2);">{{ total_weight }} kg</span></div>
+      <div class="sum-row" style="border-top:1px solid var(--bdr);margin-top:.5rem;padding-top:.6rem;"><span class="sum-label">Est. Weight</span><span class="sum-value" id="est-weight" style="color:var(--txt2);">{{ total_weight }} kg</span></div>
+      <div id="weight-missing" style="font-size:.72rem;color:var(--amb);margin-top:.25rem;line-height:1.35;{% if not weight_missing %}display:none;{% endif %}">⚠ No weight in Stock for <span id="weight-missing-list">{{ weight_missing|join:", " }}</span> (counted as 0)</div>
     </div>
   </div>
 
@@ -1394,12 +1395,20 @@ function stepValue(pk, field, direction=1){
   updateLine(pk, field, input.value);
 }
 async function refreshStockReference(){
-  const tbody = document.getElementById('stock-ref-tbody');
-  if(!tbody) return;  // panel isn't shown if there's nothing to reference yet
   try{
     const r = await fetch(`/cost/${COST_PK}/stock-reference/`);
     const d = await r.json();
     if(!d.ok) return;
+    // Est. weight (and any Stock items with no weight) refresh together with the stock panel
+    const wEl = document.getElementById('est-weight');
+    if(wEl && d.weight !== undefined) wEl.textContent = d.weight + ' kg';
+    const mEl = document.getElementById('weight-missing');
+    if(mEl && d.weight_missing){
+      document.getElementById('weight-missing-list').textContent = d.weight_missing.join(', ');
+      mEl.style.display = d.weight_missing.length ? '' : 'none';
+    }
+    const tbody = document.getElementById('stock-ref-tbody');
+    if(!tbody) return;  // panel isn't shown if there's nothing to reference yet
     tbody.innerHTML = d.picking_ref.map(item => {
       const short = item.in_stock !== null && item.in_stock < item.qty;
       const stockCell = item.in_stock !== null
@@ -1514,7 +1523,10 @@ async function deleteLine(pk){
 }
 
 // ── Summary recalc ────────────────────────────────────────────────────────────
+var _wtTimer=null;
+function queueWeightRefresh(){ clearTimeout(_wtTimer); _wtTimer=setTimeout(refreshStockReference, 450); }
 function recalcFromDOM(){
+  queueWeightRefresh();   // quantities / ticks changed: refresh the weight too
   let buying=0;
   document.querySelectorAll('[id^="total-"]').forEach(el=>{ buying+=parseFloat(el.textContent.replace('£',''))||0; });
   // Add accessory totals — count any accessory showing a £ value
@@ -1554,7 +1566,7 @@ function recalcWith(buying){
 // ── Save / material prices ────────────────────────────────────────────────────
 async function saveAndPrint(){
   if(!(await commitDraft())) return;
-  window.open('{% url "project_cost_print" project.pk %}','_blank');
+  window.open('{% url "project_cost_print" project.pk %}?option={{ real_cost.pk }}','_blank');
 }
 function hdrSnapshot(){
   return JSON.stringify([
