@@ -14,7 +14,7 @@ import json
 
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence
 from ..forms import RegisterForm, ProjectForm
-from .utils import (_can_edit_prices, stock_lookup_by_code, resolve_stock_item)
+from .utils import (_can_edit_prices, stock_lookup_by_code, resolve_stock_item, short_price_cache)
 from .costing import *  # noqa: F401,F403 — price list seeding needs all costing constants
 
 
@@ -261,6 +261,7 @@ def _seed_price_list():
 
 
 
+@short_price_cache
 def ls_component_prices():
     """Return {code: price} for all longspan components. Stock's buying price
     (matched by code, with colour-variant aliases) takes priority; falls back

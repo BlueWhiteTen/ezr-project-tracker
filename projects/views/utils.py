@@ -32,10 +32,40 @@ def inboard_rail_code(depth):
 
 # ── Stock-mirrored pricing/weight (Stock is the source of truth) ──────────────
 
+# ── Short-lived cache for price lookups ───────────────────────────────────────
+# Costing recalculates prices line by line, and each line used to reload the whole
+# Stock table. A few seconds of caching (cleared immediately whenever Stock or the Price
+# List is saved in this process) makes a costing page load do that work once.
+import time as _time
+from django.db.models.signals import post_save as _post_save, post_delete as _post_delete
+
+_PRICE_CACHE = {}
+_PRICE_CACHE_TTL = 8   # seconds
+
+
+def short_price_cache(fn):
+    def wrapper():
+        hit = _PRICE_CACHE.get(fn.__name__)
+        now = _time.monotonic()
+        if hit and now - hit[0] < _PRICE_CACHE_TTL:
+            return hit[1]
+        value = fn()
+        _PRICE_CACHE[fn.__name__] = (now, value)
+        return value
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+def clear_price_cache(*args, **kwargs):
+    _PRICE_CACHE.clear()
+
+
+@short_price_cache
 def stock_lookup_by_code():
     """Return {CODE_UPPER: Product} for every stock item, for exact-code matching
     from the Price List and costing formulas. Stock is the single source of
-    truth for buying price and weight."""
+    truth for buying price and weight. (Cached for a few seconds - read only.)"""
     return {p.code.strip().upper(): p for p in Product.objects.all()}
 
 
@@ -342,3 +372,10 @@ def check_upload(f, kind='document'):
     if getattr(f, 'size', 0) > limit * 1024 * 1024:
         return f'{name or "File"} is too large (max {limit} MB).'
     return None
+
+
+# Clear the price cache as soon as Stock or the Price List change in this process.
+from ..models import PriceListItem as _PLI
+for _m in (Product, _PLI):
+    _post_save.connect(clear_price_cache, sender=_m, dispatch_uid=f'clear_price_cache_save_{_m.__name__}')
+    _post_delete.connect(clear_price_cache, sender=_m, dispatch_uid=f'clear_price_cache_delete_{_m.__name__}')

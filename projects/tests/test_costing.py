@@ -18,6 +18,8 @@ from projects.views.utils import cost_buying_parts, inboard_rail_code
 @override_settings(SECURE_SSL_REDIRECT=False)
 class Base(TestCase):
     def setUp(self):
+        from projects.views.utils import clear_price_cache
+        clear_price_cache()   # the price cache must not leak between tests
         self.user = User.objects.create_user('tester', password='x')
         self.other = User.objects.create_user('other', password='x')
         self.client.force_login(self.user)

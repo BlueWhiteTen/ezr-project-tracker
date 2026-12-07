@@ -47,3 +47,24 @@ class SplitPageTests(Base):
         html = r.content.decode()
         self.assertIn('queueWeightRefresh', html)
         self.assertIn('est-weight', html)
+
+
+class PriceCacheTests(Base):
+    def test_stock_change_is_seen_immediately(self):
+        from projects.models import Product
+        from projects.views.utils import stock_lookup_by_code
+        p = Product.objects.create(code='ZZTEST1', description='t', cost_price=1)
+        self.assertEqual(float(stock_lookup_by_code()['ZZTEST1'].cost_price), 1.0)
+        p.cost_price = 5
+        p.save()
+        self.assertEqual(float(stock_lookup_by_code()['ZZTEST1'].cost_price), 5.0)
+
+    def test_page_loads_stock_table_once_not_per_line(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        for _ in range(30):
+            self.line(line_type='frame', description='Frame', size='frame x 96 x 24 x BTP', quantity=1, unit_cost=1)
+        with CaptureQueriesContext(connection) as q:
+            self.client.get(f'/project/{self.project.pk}/cost/')
+        product_full_loads = [x for x in q.captured_queries if 'FROM "projects_product"' in x['sql'] and 'WHERE' not in x['sql']]
+        self.assertLessEqual(len(product_full_loads), 3)

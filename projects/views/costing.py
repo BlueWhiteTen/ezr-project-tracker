@@ -199,14 +199,18 @@ def project_cost(request, pk, cost_pk=None):
                 elif len(parts) == 4 and parts[0] == 'frame':
                     h, d = parts[1], parts[2]
                 if h and d:
-                    line.unit_cost = calc_frame_price(h, d)
-                    line.save()
+                    _new = calc_frame_price(h, d)
+                    if float(line.unit_cost) != float(_new):
+                        line.unit_cost = _new
+                        line.save()
             elif line.line_type == 'shelf':
                 parts = line.size.replace('"','').split('x')
                 if len(parts) == 3:
                     stype, w, d = parts[0].strip(), parts[1].strip(), parts[2].strip()
-                    line.unit_cost = calc_shelf_price(stype, w, d, line.melamine, chipboard, melamine_p, chip18, no_deck=line.no_deck)
-                    line.save()
+                    _new = calc_shelf_price(stype, w, d, line.melamine, chipboard, melamine_p, chip18, no_deck=line.no_deck)
+                    if float(line.unit_cost) != float(_new):
+                        line.unit_cost = _new
+                        line.save()
 
     lines = cost.lines.select_related('product').all()
 

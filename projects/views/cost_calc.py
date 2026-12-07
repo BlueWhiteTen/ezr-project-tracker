@@ -19,6 +19,7 @@ import json
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence
 from ..forms import RegisterForm, ProjectForm
 from .utils import _calc_cost_breakdown, _calc_cost_flags, inboard_rail_code, cost_buying_parts
+from .utils import short_price_cache as _short_price_cache
 
 
 
@@ -462,6 +463,7 @@ def parse_ns2_key(code):
 
 
 
+@_short_price_cache
 def trimline_component_prices():
     """Return {code: price} for trimline components. Stock's buying price
     (matched by code, with colour-variant aliases) takes priority; falls back
