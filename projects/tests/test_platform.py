@@ -81,3 +81,34 @@ class SlowLogTests(Base):
             with self.assertLogs('projects', level='WARNING') as cm:
                 mw(RequestFactory().get('/x/'))
             self.assertIn('SLOW', cm.output[0])
+
+
+class AddLineBlankFieldsTests(Base):
+    def add(self, payload):
+        payload['cost_pk'] = self.cost.pk
+        return self.post_json(f'/project/{self.project.pk}/cost/add-line/', payload)
+
+    def test_blank_quantity_rows_are_skipped_not_crashing(self):
+        for lt, row in [('frame', {'height': '96', 'depth': '24', 'quantity': ''}),
+                        ('shelf_tfcv', {'width': '36', 'depth': '18', 'quantity': ''}),
+                        ('shelf_twb', {'width': '36', 'depth': '18', 'quantity': ''}),
+                        ('in_hang_multi', {'width': '36', 'depth': '18', 'quantity': ''}),
+                        ('ls_frame', {'height': '96', 'depth': '24', 'quantity': ''}),
+                        ('ls_shelf', {'width': '36', 'depth': '18', 'quantity': ''})]:
+            r = self.add({'line_type': lt, 'rows': [row, dict(row, quantity='2')]})
+            self.assertEqual(r.status_code, 200, lt)
+
+    def test_blank_single_values(self):
+        self.assertEqual(self.add({'line_type': 'ns', 'description': 'x', 'unit_cost': '', 'quantity': ''}).status_code, 200)
+
+
+class CrashEmailTests(Base):
+    def test_crash_email_does_not_block(self):
+        import time
+        from unittest import mock
+        from projects.logging_handlers import BackgroundAdminEmailHandler
+        h = BackgroundAdminEmailHandler()
+        with mock.patch('django.utils.log.AdminEmailHandler.send_mail', side_effect=lambda *a, **k: time.sleep(2)):
+            t = time.time()
+            h.send_mail('subj', 'msg')
+            self.assertLess(time.time() - t, 0.5)

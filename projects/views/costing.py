@@ -551,6 +551,16 @@ def project_cost_save(request, pk):
 
 
 
+def _num(value, default=0.0):
+    """Number from a form value; blank, missing or invalid text gives the default instead of crashing."""
+    try:
+        if value is None or str(value).strip() == '':
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
+
+
 @login_required
 @require_POST
 def cost_line_add(request, pk):
@@ -577,7 +587,7 @@ def cost_line_add(request, pk):
     # Local import avoids a circular import — price_list.py imports from
     # this module at the top level, so this can't be a module-level import.
     from .price_list import ls_calc_frame_price, ls_calc_shelf_price, ls_calc_trolley_price
-    qty   = float(data.get('quantity', 1))
+    qty   = _num(data.get('quantity'), 1)
     sort  = (cost.lines.aggregate(m=Max('sort_order'))['m'] + 1) if cost.lines.exists() else 0
 
     if ltype == 'frame':
@@ -586,7 +596,7 @@ def cost_line_add(request, pk):
         rows = data.get('rows', [])
         for row in rows:
             h, d = row.get('height',''), row.get('depth','')
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if not h or not d or row_qty <= 0:
                 continue
             unit_cost = calc_frame_price(h, d)
@@ -602,7 +612,7 @@ def cost_line_add(request, pk):
             w, d = row.get('width',''), row.get('depth','')
             mel = bool(row.get('melamine', False))
             no_deck = bool(row.get('no_deck', False))
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if not w or not d or row_qty <= 0:
                 continue
             size = f'tfcv x {w} x {d}'
@@ -619,7 +629,7 @@ def cost_line_add(request, pk):
             w, d = row.get('width',''), row.get('depth','')
             mel = bool(row.get('melamine', False))
             no_deck = bool(row.get('no_deck', False))
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if not w or not d or row_qty <= 0:
                 continue
             size = f'twb x {w} x {d}'
@@ -635,7 +645,7 @@ def cost_line_add(request, pk):
         product = get_object_or_404(Product, pk=product_id, is_active=True)
         override_cost = data.get('unit_cost')
         if override_cost not in (None, ''):
-            unit_cost = float(override_cost)
+            unit_cost = _num(override_cost)
         else:
             unit_cost = float(product.sales_price) if product.sales_price else 0
         ProjectCostLine.objects.create(cost=cost, line_type='stock',
@@ -644,7 +654,7 @@ def cost_line_add(request, pk):
 
     elif ltype == 'ns':
         desc = data.get('description', '').strip()
-        unit_cost = float(data.get('unit_cost', 0))
+        unit_cost = _num(data.get('unit_cost'))
         ProjectCostLine.objects.create(cost=cost, line_type='ns', description=desc,
             quantity=qty, unit_cost=unit_cost, sort_order=sort)
 
@@ -652,7 +662,7 @@ def cost_line_add(request, pk):
         rows = data.get('rows', [])
         for row in rows:
             w, d = row.get('width',''), row.get('depth','')
-            row_qty = float(row.get('quantity') or 0)
+            row_qty = _num(row.get('quantity'))
             if not w or not d or row_qty <= 0:
                 continue
             unit_cost = calc_in_hang_price(w, d)
@@ -665,7 +675,7 @@ def cost_line_add(request, pk):
         rows = data.get('rows', [])
         for row in rows:
             length = row.get('length','915mm')
-            row_qty = float(row.get('quantity') or 0)
+            row_qty = _num(row.get('quantity'))
             if row_qty <= 0:
                 continue
             unit_cost = OUT_HANG.get(length, 2.93)
@@ -739,7 +749,7 @@ def cost_line_add(request, pk):
 
     elif ltype == 'extras':
         desc = data.get('description','').strip()
-        unit_cost = float(data.get('unit_cost', 0))
+        unit_cost = _num(data.get('unit_cost'))
         if desc:
             ProjectCostLine.objects.create(cost=cost, line_type='extras', description=desc,
                 quantity=qty, unit_cost=unit_cost, sort_order=sort)
@@ -749,7 +759,7 @@ def cost_line_add(request, pk):
         for row in rows:
             w = row.get('width','')
             btype = row.get('beam_type', 'tfcv').lower()
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if not w or row_qty <= 0:
                 continue
             comp = trimline_component_prices()
@@ -771,7 +781,7 @@ def cost_line_add(request, pk):
                 d = int(row.get('depth'))
             except (TypeError, ValueError):
                 continue
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if row_qty <= 0:
                 continue
             unit_cost = ls_calc_frame_price(h, d)
@@ -789,7 +799,7 @@ def cost_line_add(request, pk):
                 d = int(row.get('depth'))
             except (TypeError, ValueError):
                 continue
-            row_qty = float(row.get('quantity', 0))
+            row_qty = _num(row.get('quantity'))
             if row_qty <= 0:
                 continue
             unit_cost = ls_calc_shelf_price(w, d)
@@ -804,7 +814,7 @@ def cost_line_add(request, pk):
             d = int(data.get('depth'))
         except (TypeError, ValueError):
             d = None
-        tqty = float(data.get('quantity', 0))
+        tqty = _num(data.get('quantity'))
         if d and tqty > 0:
             unit_cost = ls_calc_trolley_price(d)
             desc = f'LS Trolley (castor bracket assy) {d}mm'

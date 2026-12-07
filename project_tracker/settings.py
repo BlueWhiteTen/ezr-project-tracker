@@ -207,7 +207,7 @@ LOGGING = {
         'console': {'class': 'logging.StreamHandler', 'formatter': 'std'},
         'mail_admins': {
             'level': 'ERROR',
-            'class': 'django.utils.log.AdminEmailHandler',
+            'class': 'projects.logging_handlers.BackgroundAdminEmailHandler',
             'include_html': False,
         },
         **({'file': {
