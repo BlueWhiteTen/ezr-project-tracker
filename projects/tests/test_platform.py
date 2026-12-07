@@ -68,3 +68,16 @@ class PriceCacheTests(Base):
             self.client.get(f'/project/{self.project.pk}/cost/')
         product_full_loads = [x for x in q.captured_queries if 'FROM "projects_product"' in x['sql'] and 'WHERE' not in x['sql']]
         self.assertLessEqual(len(product_full_loads), 3)
+
+
+class SlowLogTests(Base):
+    def test_slow_page_is_logged(self):
+        from django.test import override_settings
+        with override_settings(SLOW_REQUEST_SECONDS=0.0):
+            from projects.middleware import SlowRequestLogMiddleware
+            from django.test import RequestFactory
+            from django.http import HttpResponse
+            mw = SlowRequestLogMiddleware(lambda r: HttpResponse('ok'))
+            with self.assertLogs('projects', level='WARNING') as cm:
+                mw(RequestFactory().get('/x/'))
+            self.assertIn('SLOW', cm.output[0])

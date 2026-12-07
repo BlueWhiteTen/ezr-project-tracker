@@ -54,6 +54,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'projects.middleware.SlowRequestLogMiddleware',   # logs pages slower than 1 second
 ]
 
 ROOT_URLCONF = 'project_tracker.urls'
@@ -182,6 +183,8 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024    # bigger files spool to disk
 _err_emails = [e.strip() for e in os.environ.get('ERROR_EMAIL', '').split(',') if e.strip()]
 ADMINS = [('EZR Tracker admin', e) for e in _err_emails]
 SERVER_EMAIL = os.environ.get('SERVER_EMAIL', DEFAULT_FROM_EMAIL)
+
+SLOW_REQUEST_SECONDS = float(os.environ.get('SLOW_REQUEST_SECONDS', '1.0'))
 
 _log_dir = Path(os.environ.get('LOG_DIR', '/var/log/ezr'))
 _file_ok = False
