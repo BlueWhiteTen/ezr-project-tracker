@@ -173,36 +173,9 @@
       <div class="chat-name">{{ active_user.get_full_name|default:active_user.username }}</div>
     </div>
     <div class="chat-messages" id="chat-messages">
-      {% for msg in messages_qs %}
-      <div id="pm-{{ msg.pk }}"{% if not msg.is_deleted %}{% with aq=msg.as_quote %} data-qauthor="{{ aq.author }}" data-qsnip="{{ aq.snippet }}"{% endwith %}{% endif %} style="display:flex;flex-direction:{% if msg.sender == request.user %}row-reverse{% else %}row{% endif %};align-items:flex-end;gap:.5rem;">
-        <div class="chat-av" style="width:28px;height:28px;font-size:.58rem;flex-shrink:0;margin-bottom:4px;background:{{ msg.sender.pk|avatar_colour }};">{% with n=msg.sender.get_full_name|default:msg.sender.username %}{% with p=n.split %}{{ p.0|slice:":1"|upper }}{% if p|length > 1 %}{{ p|last|slice:":1"|upper }}{% endif %}{% endwith %}{% endwith %}</div>
-        <div style="min-width:0;max-width:65%;">
-          {% if msg.is_deleted %}
-          <div class="msg-deleted">🚫 This message was deleted</div>
-          <div class="msg-meta {% if msg.sender == request.user %}msg-meta-me{% endif %}">{{ msg.timestamp|date:"d M Y, H:i" }}</div>
-          {% else %}
-          {% with q=msg.quote_info %}{% if q %}<div class="quote-block m-del-hide{% if msg.sender == request.user %} quote-me{% endif %}" onclick="jumpToMsg({{ q.id }}, 'pm-')"><b>{% if q.author_id == request.user.pk %}You{% else %}{{ q.author }}{% endif %}</b><span class="{% if q.deleted %}q-del{% endif %}">{{ q.snippet }}</span></div>{% endif %}{% endwith %}
-          {% if msg.photo_data and msg.photo_mime == 'application/pdf' %}<a class="m-del-hide pdf-card{% if msg.sender == request.user %} pdf-me{% endif %}" href="{% url 'message_photo' msg.pk %}" target="_blank" title="Open PDF">📄 <span>{{ msg.file_name|default:'PDF' }}</span></a>{% elif msg.photo_data %}<a class="m-del-hide" href="{% url 'message_photo' msg.pk %}" target="_blank"><img src="{% url 'message_photo' msg.pk %}" style="max-width:220px;max-height:220px;border-radius:8px;display:block;{% if msg.text %}margin-bottom:.3rem;{% endif %}"></a>{% endif %}
-          {% if msg.text %}<div class="m-del-hide msg-bubble {% if msg.sender == request.user %}msg-me{% else %}msg-them{% endif %}">{{ msg.text }}</div>{% endif %}
-          <div class="msg-meta {% if msg.sender == request.user %}msg-meta-me{% endif %}">{{ msg.timestamp|date:"d M Y, H:i" }}</div>
-          {% if msg.sender != request.user %}
-          <div class="msg-react-row m-del-hide">
-            <button type="button" class="react-btn{% if request.user in msg.thumbs_up_by.all %} reacted{% endif %}" onclick="toggleReaction({{ msg.pk }}, this)" title="{% if request.user in msg.thumbs_up_by.all %}Remove thumbs up{% else %}Thumbs up{% endif %}">👍{% if msg.thumbs_up_by.count %} {{ msg.thumbs_up_by.count }}{% endif %}</button>
-            <button type="button" class="msg-quote-btn" onclick="quoteMsg({{ msg.pk }})" title="Quote this message in your reply">↩ Quote</button>
-          </div>
-          {% else %}
-          <div class="msg-react-row m-del-hide" style="text-align:right;">
-            {% if msg.thumbs_up_by.count %}<span class="react-btn react-badge" title="Liked by {{ msg.recipient.get_full_name|default:msg.recipient.username }}">👍 {{ msg.thumbs_up_by.count }}</span>{% endif %}
-            <button type="button" class="msg-quote-btn" onclick="quoteMsg({{ msg.pk }})" title="Quote this message in your reply">↩ Quote</button>
-            <button type="button" class="msg-del-btn" onclick="deleteMsg({{ msg.pk }})" title="Delete this message for everyone">🗑 Delete</button>
-          </div>
-          {% endif %}
-          {% endif %}
-        </div>
-      </div>
-      {% empty %}
-      <div style="text-align:center;color:var(--mut);font-size:.85rem;margin-top:2rem;">Start the conversation</div>
-      {% endfor %}
+      {% if has_older %}<div id="load-older-wrap" style="text-align:center;margin:.4rem 0;"><button type="button" class="btn btn-ghost btn-sm" id="load-older-btn" onclick="loadOlder()">Load earlier messages</button></div>{% endif %}
+      {% include 'projects/_pm_messages.html' with msgs=messages_qs %}
+      {% if not messages_qs %}<div style="text-align:center;color:var(--mut);font-size:.85rem;margin-top:2rem;">Start the conversation</div>{% endif %}
     </div>
 <div class="quote-bar" id="quote-bar"><div class="qb-text"><span class="qb-author"></span><span class="qb-snip"></span></div><button type="button" onclick="clearQuote()" title="Cancel quote">✕</button></div>
     <div class="msg-photo-preview" id="msg-photo-preview">
@@ -460,9 +433,29 @@ window.addEventListener('load', scrollToBottom);
 setTimeout(scrollToBottom, 100);
 setTimeout(scrollToBottom, 400);
 
+
+// ── Load earlier messages (the page opens with the latest 50) ───────────────
+async function loadOlder(){
+  const box = document.getElementById('chat-messages');
+  const wrap = document.getElementById('load-older-wrap');
+  const btn = document.getElementById('load-older-btn');
+  const first = box.querySelector('[id^="pm-"]');
+  if(!first || !btn) return;
+  btn.disabled = true; btn.textContent = 'Loading…';
+  try{
+    const r = await fetch(`/messages/${ACTIVE_USER_ID}/older/?before=${first.id.slice(3)}`);
+    if(!r.ok) throw new Error('bad status');
+    const d = await r.json();
+    const prevH = box.scrollHeight, prevTop = box.scrollTop;
+    wrap.insertAdjacentHTML('afterend', d.html);
+    box.scrollTop = prevTop + (box.scrollHeight - prevH);   // keep the reader where they were
+    if(!d.has_older) wrap.remove(); else { btn.disabled = false; btn.textContent = 'Load earlier messages'; }
+  }catch(e){ btn.disabled = false; btn.textContent = 'Load earlier messages (retry)'; }
+}
+
 // Live-poll for new incoming messages every few seconds, so the other
 // person's replies show up without needing a manual page refresh.
-let LAST_MSG_ID = {{ messages_qs.last.pk|default:0 }};
+let LAST_MSG_ID = {{ last_msg_id|default:0 }};
 const AV_COLOURS_POLL = ['#d4700a','#2563eb','#16a34a','#9333ea','#dc2626','#0891b2','#ca8a04','#be185d'];
 async function pollConversation(){
   try{

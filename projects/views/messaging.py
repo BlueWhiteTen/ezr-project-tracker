@@ -1,5 +1,6 @@
 import math
 import random
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
@@ -65,6 +66,31 @@ def notification_count(request):
 
 
 @login_required
+def notification_list(request):
+    """The latest notifications for the bell's pop-up. Does not mark anything read
+    (that happens when the person opens 'See all notifications')."""
+    rows = (Notification.objects.filter(user=request.user).exclude(type='message')
+            .order_by('-timestamp')[:8])
+    now = timezone.now()
+    out = []
+    for n in rows:
+        secs = int((now - n.timestamp).total_seconds())
+        if secs < 60: ago = 'just now'
+        elif secs < 3600: ago = f'{secs // 60} min ago'
+        elif secs < 86400: ago = f'{secs // 3600} h ago'
+        else: ago = timezone.localtime(n.timestamp).strftime('%d %b, %H:%M')
+        out.append({'id': n.pk, 'text': n.text, 'link': n.link or '/notifications/', 'read': n.read, 'ago': ago})
+    return JsonResponse({'items': out})
+
+
+@login_required
+@require_POST
+def notifications_mark_read(request):
+    Notification.objects.filter(user=request.user, read=False).exclude(type='message').update(read=True)
+    return JsonResponse({'ok': True})
+
+
+@login_required
 def notifications_view(request):
     notes = Notification.objects.filter(user=request.user).exclude(type='message').order_by('-timestamp')[:50]
     Notification.objects.filter(user=request.user, read=False).exclude(type='message').update(read=True)
@@ -86,25 +112,9 @@ def notification_dismiss(request, pk):
 
 @login_required
 def inbox(request):
-    from django.db.models import Max, Q
-    # Get all users this person has exchanged messages with
-    users_messaged = User.objects.filter(
-        Q(sent_messages__recipient=request.user) |
-        Q(received_messages__sender=request.user)
-    ).distinct().exclude(id=request.user.id)
-
-    conversations = []
-    for u in users_messaged:
-        last_msg = Message.objects.filter(
-            Q(sender=request.user, recipient=u) |
-            Q(sender=u, recipient=request.user)
-        ).order_by('-timestamp').first()
-        unread = Message.objects.filter(sender=u, recipient=request.user, read=False, is_deleted=False).count()
-        conversations.append({'user': u, 'last_msg': last_msg, 'unread': unread})
-
-    conversations.sort(key=lambda x: x['last_msg'].timestamp if x['last_msg'] else date.today(), reverse=True)
+    conversations = _conversation_list(request.user)
     all_users = User.objects.filter(is_active=True).exclude(id=request.user.id).order_by('first_name', 'last_name')
-    total_unread = Message.objects.filter(recipient=request.user, read=False, is_deleted=False).count()
+    total_unread = sum(c['unread'] for c in conversations)
 
     return render(request, 'projects/inbox.html', {
         'conversations': conversations,
@@ -120,24 +130,9 @@ def chat_widget(request):
     """A bare, standalone page combining private Messages and EZR Chat
     behind two toggle buttons — no sidebar, no nav — meant to be
     installed as its own app/window."""
-    from django.db.models import Q as _Q
-    users_messaged = User.objects.filter(
-        _Q(sent_messages__recipient=request.user) |
-        _Q(received_messages__sender=request.user)
-    ).distinct().exclude(id=request.user.id)
-
-    conversations = []
-    for u in users_messaged:
-        last_msg = Message.objects.filter(
-            _Q(sender=request.user, recipient=u) |
-            _Q(sender=u, recipient=request.user)
-        ).order_by('-timestamp').first()
-        unread = Message.objects.filter(sender=u, recipient=request.user, read=False, is_deleted=False).count()
-        conversations.append({'user': u, 'last_msg': last_msg, 'unread': unread})
-    conversations.sort(key=lambda x: x['last_msg'].timestamp if x['last_msg'] else date.today(), reverse=True)
-
+    conversations = _conversation_list(request.user)
     all_users = User.objects.filter(is_active=True).exclude(id=request.user.id).order_by('first_name', 'last_name')
-    total_unread_private = Message.objects.filter(recipient=request.user, read=False, is_deleted=False).count()
+    total_unread_private = sum(c['unread'] for c in conversations)
 
     team_messages = TeamMessage.objects.select_related('user').order_by('-timestamp')[:100]
     team_messages = list(reversed(list(team_messages)))
@@ -150,6 +145,56 @@ def chat_widget(request):
         'team_messages': team_messages,
         'latest_team_pk': latest_team_pk,
     })
+
+
+THREAD_PAGE = 50
+
+
+def _thread_qs(me, other):
+    return (Message.objects
+            .filter(Q(sender=me, recipient=other) | Q(sender=other, recipient=me))
+            .defer('photo_data', 'photo_data_path')
+            .select_related('sender', 'recipient', 'reply_to', 'reply_to__sender')
+            .prefetch_related('thumbs_up_by'))
+
+
+def _thread_page(me, other, before=None):
+    """The newest THREAD_PAGE messages (older than `before` if given), oldest first.
+    The returned list has a `has_older` attribute."""
+    qs = _thread_qs(me, other)
+    if before:
+        qs = qs.filter(pk__lt=before)
+    rows = list(qs.order_by('-pk')[:THREAD_PAGE + 1])
+    has_older = len(rows) > THREAD_PAGE
+    rows = list(reversed(rows[:THREAD_PAGE]))
+    page = _PageList(rows)
+    page.has_older = has_older
+    return page
+
+
+class _PageList(list):
+    has_older = False
+
+
+def _conversation_list(me):
+    """[{'user', 'last_msg', 'unread'}] newest conversation first - a few queries in total,
+    however many people there are."""
+    from django.db.models import Count
+    msgs = (Message.objects.filter(Q(sender=me) | Q(recipient=me))
+            .defer('photo_data', 'photo_data_path')
+            .order_by('-pk'))
+    last = {}
+    for m in msgs.iterator(chunk_size=500):
+        uid = m.recipient_id if m.sender_id == me.pk else m.sender_id
+        if uid not in last:
+            last[uid] = m
+    unread = dict(Message.objects.filter(recipient=me, read=False, is_deleted=False)
+                  .values_list('sender_id').annotate(n=Count('pk')).values_list('sender_id', 'n'))
+    users = {u.pk: u for u in User.objects.filter(pk__in=last.keys())}
+    out = [{'user': users[uid], 'last_msg': m, 'unread': unread.get(uid, 0)}
+           for uid, m in last.items() if uid in users and uid != me.pk]
+    out.sort(key=lambda c: c['last_msg'].timestamp, reverse=True)
+    return out
 
 
 @login_required
@@ -186,6 +231,21 @@ def conversation_poll(request, user_id):
         'deleted_ids': _recent_deleted_ids(Message, Q(sender=request.user, recipient=other) | Q(sender=other, recipient=request.user)),
     })
 
+
+
+@login_required
+def conversation_older(request, user_id):
+    """The 50 messages before `before`, for the 'load earlier' button."""
+    other = get_object_or_404(User, pk=user_id)
+    try:
+        before = int(request.GET.get('before', 0))
+    except (ValueError, TypeError):
+        before = 0
+    page = _thread_page(request.user, other, before=before or None)
+    return JsonResponse({
+        'has_older': page.has_older,
+        'html': render_to_string('projects/_pm_messages.html', {'msgs': page}, request=request),
+    })
 
 
 MAX_PDF_BYTES = 15 * 1024 * 1024
@@ -317,10 +377,9 @@ def message_react(request, pk):
 @login_required
 def conversation(request, user_id):
     other = get_object_or_404(User, pk=user_id)
-    messages_qs = Message.objects.filter(
-        Q(sender=request.user, recipient=other) |
-        Q(sender=other, recipient=request.user)
-    ).order_by('timestamp')
+    # Only the latest PAGE messages are loaded; older ones come from conversation_older.
+    # Attachment bytes are never loaded here (has-photo is read from photo_mime).
+    messages_qs = _thread_page(request.user, other)
     # Mark as read
     Message.objects.filter(sender=other, recipient=request.user, read=False).update(read=True)
 
@@ -367,34 +426,19 @@ def conversation(request, user_id):
         return JsonResponse({'error': 'Empty'}, status=400)
 
     all_users = User.objects.filter(is_active=True).exclude(id=request.user.id).order_by('first_name', 'last_name')
-    # Build full conversation list for sidebar
-    users_messaged = User.objects.filter(
-        Q(sent_messages__recipient=request.user) |
-        Q(received_messages__sender=request.user)
-    ).distinct().exclude(id=request.user.id)
-    # Make sure active_user appears even if no prior messages
-    if other not in users_messaged:
-        conversations = [{'user': other, 'last_msg': None, 'unread': 0}]
-    else:
-        conversations = []
-    for u in users_messaged:
-        last_msg = Message.objects.filter(
-            Q(sender=request.user, recipient=u) |
-            Q(sender=u, recipient=request.user)
-        ).order_by('-timestamp').first()
-        unread = Message.objects.filter(sender=u, recipient=request.user, read=False, is_deleted=False).count()
-        conversations.append({'user': u, 'last_msg': last_msg, 'unread': unread})
-    from django.utils.timezone import make_aware
-    from datetime import datetime as _dt, timezone as _tz
-    _fallback = _dt.min.replace(tzinfo=_tz.utc)
-    conversations.sort(key=lambda x: x['last_msg'].timestamp if x['last_msg'] else _fallback, reverse=True)
+    conversations = _conversation_list(request.user)
+    # Make sure the open chat appears even if there are no messages yet
+    if not any(c['user'].pk == other.pk for c in conversations):
+        conversations.insert(0, {'user': other, 'last_msg': None, 'unread': 0})
 
     return render(request, 'projects/inbox.html', {
         'conversations': conversations,
         'all_users': all_users,
         'active_user': other,
         'messages_qs': messages_qs,
-        'total_unread': Message.objects.filter(recipient=request.user, read=False, is_deleted=False).count(),
+        'has_older': messages_qs.has_older,
+        'last_msg_id': messages_qs[-1].pk if messages_qs else 0,
+        'total_unread': sum(c['unread'] for c in conversations),
     })
 
 

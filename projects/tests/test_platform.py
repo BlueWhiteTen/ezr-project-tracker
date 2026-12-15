@@ -1,6 +1,6 @@
 """Tests for uploads, the combined background check, and the split costing page."""
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.test import TestCase, override_settings
 
 from projects.models import ProjectDocument
 from projects.views.utils import check_upload
@@ -112,3 +112,75 @@ class CrashEmailTests(Base):
             t = time.time()
             h.send_mail('subj', 'msg')
             self.assertLess(time.time() - t, 0.5)
+
+
+class BellAndChatTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from projects.models import Notification, Message
+        self.me = User.objects.create_user('me', password='x', first_name='Me')
+        self.you = User.objects.create_user('you', password='x', first_name='You')
+        self.client.login(username='me', password='x')
+        self.Notification, self.Message = Notification, Message
+
+    def test_bell_list_newest_first_and_hides_message_type(self):
+        self.Notification.objects.create(user=self.me, type='tag', text='first')
+        self.Notification.objects.create(user=self.me, type='message', text='chat')
+        self.Notification.objects.create(user=self.me, type='tag', text='second')
+        d = self.client.get('/notifications/list/').json()
+        self.assertEqual([i['text'] for i in d['items']], ['second', 'first'])
+        self.assertTrue(all(not i['read'] for i in d['items']))   # listing never marks read
+
+    def test_bell_mark_read_only_own(self):
+        n = self.Notification.objects.create(user=self.me, type='tag', text='a')
+        o = self.Notification.objects.create(user=self.you, type='tag', text='b')
+        self.assertEqual(self.client.post('/notifications/mark-read/').status_code, 200)
+        n.refresh_from_db(); o.refresh_from_db()
+        self.assertTrue(n.read); self.assertFalse(o.read)
+
+    def test_conversation_shows_last_50_and_older_loads_rest(self):
+        for i in range(120):
+            self.Message.objects.create(sender=self.you, recipient=self.me, text=f'm{i}')
+        r = self.client.get(f'/messages/{self.you.pk}/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.context['messages_qs']), 50)
+        self.assertTrue(r.context['has_older'])
+        self.assertContains(r, 'm119'); self.assertNotContains(r, '>m69<')
+        first = r.context['messages_qs'][0].pk
+        d = self.client.get(f'/messages/{self.you.pk}/older/?before={first}').json()
+        self.assertTrue(d['has_older'])
+        self.assertIn('m69', d['html'])
+        d2 = self.client.get(f'/messages/{self.you.pk}/older/?before={first - 50}').json()
+        self.assertFalse(d2['has_older'])
+
+    def test_conversation_query_count_is_flat(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        for i in range(40):
+            self.Message.objects.create(sender=self.you, recipient=self.me, text=f'm{i}')
+        with CaptureQueriesContext(connection) as c:
+            self.client.get(f'/messages/{self.you.pk}/')
+        self.assertLess(len(c), 25)
+
+    def test_other_users_chat_not_visible(self):
+        from django.contrib.auth.models import User
+        third = User.objects.create_user('third', password='x')
+        self.Message.objects.create(sender=self.you, recipient=third, text='secret')
+        r = self.client.get(f'/messages/{self.you.pk}/')
+        self.assertNotContains(r, 'secret')
+
+    def test_feedback_button_gone_but_page_works(self):
+        r = self.client.get('/')
+        self.assertNotContains(r, 'id="fb-fab"')
+        self.assertEqual(self.client.get('/feedback/').status_code, 200)
+
+    def test_inbox_and_widget_and_photo_and_deleted(self):
+        self.Message.objects.create(sender=self.you, recipient=self.me, text='hello', is_deleted=False)
+        self.Message.objects.create(sender=self.me, recipient=self.you, text='', photo_data=b'\xff\xd8x', photo_mime='image/jpeg')
+        self.Message.objects.create(sender=self.you, recipient=self.me, text='', is_deleted=True)
+        for url in ('/messages/', '/chat-widget/', f'/messages/{self.you.pk}/'):
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        r = self.client.get(f'/messages/{self.you.pk}/')
+        self.assertContains(r, '/messages/photo/')
+        self.assertContains(r, 'This message was deleted')
+        self.assertEqual(r.context['total_unread'], 0)

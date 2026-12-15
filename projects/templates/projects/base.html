@@ -163,6 +163,19 @@ h1,h2,h3,.page-title,.ph-top h1{font-family:var(--fh,var(--f));}
 .nav-user strong{color:#fff;}
 .nav-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:var(--rad);background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#fff;font-size:1rem;font-weight:600;}
 .nav-icon:hover{background:rgba(255,255,255,.22);}
+.bell-wrap{position:relative;}
+#bell-pop{display:none;position:absolute;right:0;top:calc(100% + 8px);width:340px;max-width:92vw;background:var(--surf,#fff);color:var(--txt,#222);border:1px solid var(--bdr,#ddd);border-radius:var(--rad-lg,10px);box-shadow:0 10px 30px rgba(0,0,0,.25);z-index:1200;overflow:hidden;}
+#bell-pop.open{display:block;}
+.bell-head{padding:.7rem .9rem;border-bottom:1px solid var(--bdr,#ddd);font-size:.9rem;}
+#bell-list{max-height:380px;overflow-y:auto;}
+.bell-item{display:block;padding:.65rem .9rem;border-bottom:1px solid var(--bdr,#eee);text-decoration:none;color:inherit;font-size:.84rem;line-height:1.35;}
+.bell-item:hover{background:var(--surf2,#f5f5f5);}
+.bell-item.unread{background:var(--acc-bg,#fff4e5);border-left:3px solid var(--acc,#d4700a);}
+.bell-ago{display:block;font-size:.72rem;color:var(--mut,#777);margin-top:2px;}
+.bell-empty{padding:1.2rem .9rem;text-align:center;color:var(--mut,#777);font-size:.85rem;}
+.bell-all{display:block;text-align:center;padding:.65rem;font-weight:600;font-size:.85rem;color:var(--acc,#d4700a);text-decoration:none;border-top:1px solid var(--bdr,#ddd);background:var(--surf2,#fafafa);}
+.bell-all:hover{text-decoration:underline;}
+@media(max-width:600px){#bell-pop{position:fixed;left:8px;right:8px;top:56px;width:auto;max-width:none;}}
 .nav-badge{position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;font-size:.55rem;font-weight:700;min-width:16px;height:16px;border-radius:99px;display:flex;align-items:center;justify-content:center;padding:0 3px;}
 .nav-logout{font-size:.88rem;color:rgba(255,255,255,.7);padding:8px 14px;border-radius:var(--rad);border:1px solid rgba(255,255,255,.2);transition:all .15s;}
 .nav-logout:hover{color:#fff;background:rgba(255,255,255,.12);}
@@ -356,7 +369,6 @@ select.form-input{cursor:pointer;}
   #bnav .on:before{content:"";position:absolute;top:-.3rem;left:30%;right:30%;height:3px;background:var(--acc);border-radius:0 0 3px 3px;}
   #bnav .bn-dot{position:absolute;top:-1px;left:55%;background:#ef4444;color:#fff;border-radius:99px;font-size:.58rem;min-width:9px;height:9px;display:none;}
   .main-content,.main-content-no-sidebar{padding-bottom:70px;}
-  #fb-fab{bottom:78px !important;}
 }
 </style>
 <style id="mobile-polish">
@@ -385,8 +397,6 @@ select.form-input{cursor:pointer;}
   .page-wrap,.container{max-width:100%;}
   h1{overflow-wrap:anywhere;}
   img,video,canvas{max-width:100%;}
-  #fb-fab:not(.fb-home){display:none !important;}
-  #fb-fab{padding:.45rem .7rem !important;font-size:.72rem !important;bottom:.7rem !important;right:.7rem !important;opacity:.92;}
 }
 @media (max-width: 480px){
   .form-header{align-items:stretch;}
@@ -423,7 +433,14 @@ select.form-input{cursor:pointer;}
       <a href="{% url 'team_chat' %}" onclick="markTeamChatSeen()" class="nav-icon {% if request.resolver_match.url_name == 'team_chat' %}active-nav{% endif %}" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:3px 3px 0 0;letter-spacing:.02em;">EZR Chat <span id="team-badge" style="display:none;position:static;margin-left:3px;width:8px;height:8px;border-radius:99px;background:#ef4444;"></span></a>
       <a href="{% url 'inbox' %}" class="nav-icon" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:0 0 3px 3px;letter-spacing:.02em;">Private Chat <span class="nav-badge" id="msg-badge" style="display:none;position:static;margin-left:3px;"></span></a>
     </div>
-    <a href="{% url 'notifications' %}" class="nav-icon" title="Notifications">&#128276;<span class="nav-badge" id="notif-badge" style="display:none"></span></a>
+    <div class="bell-wrap">
+      <a href="{% url 'notifications' %}" class="nav-icon" id="bell-btn" title="Notifications" aria-haspopup="true" aria-expanded="false" onclick="return toggleBell(event)">&#128276;<span class="nav-badge" id="notif-badge" style="display:none"></span></a>
+      <div id="bell-pop" role="dialog" aria-label="Notifications">
+        <div class="bell-head"><strong>Notifications</strong></div>
+        <div id="bell-list"><div class="bell-empty">Loading…</div></div>
+        <a href="{% url 'notifications' %}" class="bell-all">See all notifications</a>
+      </div>
+    </div>
     <a href="{% url 'staff_profile' user.pk %}" class="nav-user" style="text-decoration:none;"><strong>{{ user.get_full_name|default:user.username }}</strong></a>
     <a href="{% url 'logout' %}" class="nav-logout">Log out</a>
   </div>
@@ -596,6 +613,46 @@ function notifyDesktop(title, body, link){
   }
 }
 
+
+// ── Bell pop-up: latest notifications, with "See all" at the bottom ─────────
+function _bellEsc(t){ return String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+async function loadBell(){
+  const box = document.getElementById('bell-list');
+  try{
+    const r = await fetch('/notifications/list/');
+    if(!r.ok) throw new Error('status');
+    const d = await r.json();
+    if(!d.items.length){ box.innerHTML = '<div class="bell-empty">No notifications yet</div>'; return; }
+    box.innerHTML = d.items.map(n =>
+      `<a class="bell-item${n.read ? '' : ' unread'}" href="${_bellEsc(n.link)}">${_bellEsc(n.text)}<span class="bell-ago">${_bellEsc(n.ago)}</span></a>`
+    ).join('');
+  }catch(e){ box.innerHTML = '<div class="bell-empty">Could not load notifications</div>'; }
+}
+async function bellMarkRead(){
+  // Opening the pop-up counts as having seen them: clear the badge and mark them read.
+  try{
+    await fetch('/notifications/mark-read/', {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}});
+    const nb = document.getElementById('notif-badge');
+    if(nb){ nb.textContent = '0'; nb.style.display = 'none'; }
+  }catch(e){}
+}
+function toggleBell(ev){
+  if(ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1)) return true;   // open in new tab as normal
+  const pop = document.getElementById('bell-pop'), btn = document.getElementById('bell-btn');
+  const open = !pop.classList.contains('open');
+  pop.classList.toggle('open', open);
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if(open) loadBell().then(bellMarkRead);
+  return false;
+}
+document.addEventListener('click', function(e){
+  const pop = document.getElementById('bell-pop');
+  if(pop && pop.classList.contains('open') && !e.target.closest('.bell-wrap')) pop.classList.remove('open');
+});
+document.addEventListener('keydown', function(e){
+  if(e.key === 'Escape'){ const pop = document.getElementById('bell-pop'); if(pop) pop.classList.remove('open'); }
+});
+
 let _lastKnownTeamPk = 0;
 
 async function pollCounts(){
@@ -742,8 +799,6 @@ function toggleMobileMenu(){
 {% endif %}
 {% if request.user.is_authenticated %}
 <style>
-#fb-fab{position:fixed;right:16px;bottom:16px;z-index:900;background:var(--acc);color:#fff;border:none;border-radius:99px;padding:.55rem .95rem;font-weight:700;font-size:.82rem;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25);font-family:inherit;opacity:.92;}
-#fb-fab:hover{opacity:1;}
 #fb-modal{display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,.45);align-items:center;justify-content:center;padding:1rem;}
 #fb-box{background:var(--surf);color:var(--txt);border-radius:var(--rad-lg,14px);width:100%;max-width:440px;padding:1.2rem 1.3rem;box-shadow:0 20px 50px rgba(0,0,0,.35);}
 #fb-box h3{margin:0 0 .2rem;font-size:1.05rem;}
@@ -755,9 +810,7 @@ function toggleMobileMenu(){
 #fb-text{width:100%;min-height:110px;border:1px solid var(--bdr);border-radius:var(--rad,8px);padding:.6rem;font-family:inherit;font-size:.9rem;resize:vertical;background:var(--surf);color:var(--txt);}
 #fb-actions{display:flex;gap:.5rem;align-items:center;margin-top:.8rem;}
 #fb-actions a{font-size:.78rem;color:var(--mut);margin-right:auto;}
-@media print{#fb-fab{display:none;}}
 </style>
-{% if request.resolver_match.url_name != 'inbox' and request.resolver_match.url_name != 'team_chat' %}<button id="fb-fab" class="{% if request.resolver_match.url_name == 'home' %}fb-home{% endif %}" type="button" onclick="openFeedback()" title="Send an idea, report a problem or ask a question">💡 Feedback</button>{% endif %}
 <div id="fb-modal" onclick="if(event.target===this)closeFeedback()">
   <div id="fb-box">
     <h3>💡 Send feedback</h3>

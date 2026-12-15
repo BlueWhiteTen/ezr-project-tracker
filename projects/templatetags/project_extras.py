@@ -1,3 +1,5 @@
+import time as _time
+
 from django import template
 
 register = template.Library()
@@ -13,16 +15,34 @@ AVATAR_COLOURS = [
     '#be185d',  # pink
 ]
 
+_COLOUR_CACHE = {'at': 0.0, 'map': {}}
+_COLOUR_TTL = 10   # seconds; also cleared whenever a StaffProfile is saved
+
+
+def _profile_colours():
+    """{user_id: chosen colour}, loaded with one query and kept for a few seconds,
+    so a page with many avatars does not run one query per avatar."""
+    now = _time.monotonic()
+    if now - _COLOUR_CACHE['at'] > _COLOUR_TTL:
+        from projects.models import StaffProfile
+        _COLOUR_CACHE['map'] = {
+            p.user_id: p.colour
+            for p in StaffProfile.objects.exclude(colour='').only('user_id', 'colour')
+        }
+        _COLOUR_CACHE['at'] = now
+    return _COLOUR_CACHE['map']
+
+
+def clear_colour_cache(*args, **kwargs):
+    _COLOUR_CACHE['at'] = 0.0
+
+
 @register.filter
 def avatar_colour(user_pk):
     """Return the user's chosen avatar colour, falling back to pk % 8 palette."""
     try:
         pk = int(user_pk)
-        from projects.models import StaffProfile
-        profile = StaffProfile.objects.filter(user_id=pk).first()
-        if profile and profile.colour:
-            return profile.colour
-        return AVATAR_COLOURS[pk % len(AVATAR_COLOURS)]
+        return _profile_colours().get(pk) or AVATAR_COLOURS[pk % len(AVATAR_COLOURS)]
     except (ValueError, TypeError):
         return AVATAR_COLOURS[0]
 

@@ -379,3 +379,10 @@ from ..models import PriceListItem as _PLI
 for _m in (Product, _PLI):
     _post_save.connect(clear_price_cache, sender=_m, dispatch_uid=f'clear_price_cache_save_{_m.__name__}')
     _post_delete.connect(clear_price_cache, sender=_m, dispatch_uid=f'clear_price_cache_delete_{_m.__name__}')
+
+
+# Avatar colours are cached for a few seconds; drop the cache the moment one is changed.
+from ..models import StaffProfile as _SP
+from ..templatetags.project_extras import clear_colour_cache as _clear_colours
+_post_save.connect(_clear_colours, sender=_SP, dispatch_uid='clear_colour_cache_save')
+_post_delete.connect(_clear_colours, sender=_SP, dispatch_uid='clear_colour_cache_delete')
