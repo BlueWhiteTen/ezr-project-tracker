@@ -27,8 +27,9 @@ from django.contrib.auth.views import (
 
 @login_required
 def pulse(request):
-    """One combined background check for every page: badge counts + any reminders that
-    have just fallen due (replaces separate polling of notifications and reminders)."""
+    """One combined background check for every page: badge counts, any reminders that
+    have just fallen due, and (when the page sends its cursors ?n= and ?m=) every
+    notification / private message newer than what that page has already announced."""
     import json as _json
     from .reminders import check_reminders
     data = _json.loads(notification_count(request).content)
@@ -37,6 +38,34 @@ def pulse(request):
     except Exception:
         __import__('logging').getLogger('projects').exception('pulse: reminder check failed')
         data['fired'] = []
+
+    me = request.user
+    notif_max = Notification.objects.filter(user=me).exclude(type='message').order_by('-pk').values_list('pk', flat=True).first() or 0
+    msg_max = Message.objects.filter(recipient=me).order_by('-pk').values_list('pk', flat=True).first() or 0
+    data['notif_max'] = notif_max
+    data['msg_max'] = msg_max
+
+    def _cursor(name):
+        try:
+            return int(request.GET[name])
+        except (KeyError, ValueError, TypeError):
+            return None
+
+    recent = timezone.now() - timedelta(minutes=10)    # never replay old items
+    n_after, m_after = _cursor('n'), _cursor('m')
+    if n_after is not None:
+        rows = (Notification.objects.filter(user=me, read=False, pk__gt=n_after, pk__lte=notif_max, timestamp__gte=recent)
+                .exclude(type='message').order_by('pk')[:10])
+        data['new_notifs'] = [{'id': n.pk, 'text': n.text, 'link': n.link or '/notifications/', 'type': n.type} for n in rows]
+    if m_after is not None:
+        rows = (Message.objects.filter(recipient=me, read=False, is_deleted=False, pk__gt=m_after, pk__lte=msg_max, timestamp__gte=recent)
+                .defer('photo_data', 'photo_data_path').select_related('sender').order_by('pk')[:10])
+        data['new_msgs'] = [{
+            'id': m.pk,
+            'sender': m.sender.get_full_name() or m.sender.username,
+            'text': (m.text[:120] if m.text else ('Sent a PDF' if m.photo_mime == 'application/pdf' else 'Sent a photo')),
+            'link': f'/messages/{m.sender_id}/',
+        } for m in rows]
     return JsonResponse(data)
 
 

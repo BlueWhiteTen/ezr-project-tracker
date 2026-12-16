@@ -173,6 +173,8 @@ h1,h2,h3,.page-title,.ph-top h1{font-family:var(--fh,var(--f));}
 .bell-item.unread{background:var(--acc-bg,#fff4e5);border-left:3px solid var(--acc,#d4700a);}
 .bell-ago{display:block;font-size:.72rem;color:var(--mut,#777);margin-top:2px;}
 .bell-empty{padding:1.2rem .9rem;text-align:center;color:var(--mut,#777);font-size:.85rem;}
+.bell-enable{display:block;width:100%;border:0;border-top:1px solid var(--bdr,#ddd);background:var(--surf,#fff);padding:.6rem;font-size:.8rem;color:var(--txt,#222);cursor:pointer;font-family:inherit;}
+.bell-enable:hover{background:var(--surf2,#f5f5f5);}
 .bell-all{display:block;text-align:center;padding:.65rem;font-weight:600;font-size:.85rem;color:var(--acc,#d4700a);text-decoration:none;border-top:1px solid var(--bdr,#ddd);background:var(--surf2,#fafafa);}
 .bell-all:hover{text-decoration:underline;}
 @media(max-width:600px){#bell-pop{position:fixed;left:8px;right:8px;top:56px;width:auto;max-width:none;}}
@@ -406,6 +408,7 @@ select.form-input{cursor:pointer;}
 </head>
 <body>
 <div id="toast-stack"></div>
+{% include 'projects/_announce_js.html' %}
 
 <nav class="top-nav">
   <div style="display:flex;align-items:center;gap:.75rem;">
@@ -438,6 +441,7 @@ select.form-input{cursor:pointer;}
       <div id="bell-pop" role="dialog" aria-label="Notifications">
         <div class="bell-head"><strong>Notifications</strong></div>
         <div id="bell-list"><div class="bell-empty">Loading…</div></div>
+        <button type="button" id="bell-enable" class="bell-enable" style="display:none" onclick="bellEnable()">🔔 Turn on pop-up alerts on this device</button>
         <a href="{% url 'notifications' %}" class="bell-all">See all notifications</a>
       </div>
     </div>
@@ -581,9 +585,6 @@ if(soInput){
   });
 }
 
-let _toastBaselineSet = false;
-let _lastNotifId = null;
-let _lastMsgId = null;
 
 function showToast(kind, text, link, dismissId){
   const stack = document.getElementById('toast-stack');
@@ -603,16 +604,6 @@ function showToast(kind, text, link, dismissId){
   stack.appendChild(el);
   setTimeout(() => { if(el.parentNode) el.remove(); }, 10000);
 }
-
-function notifyDesktop(title, body, link){
-  if(!title || !body) return;
-  if(!('Notification' in window) || Notification.permission !== 'granted') return;
-  const n = new Notification(title, {body, silent:true, icon:'/static/icon-192.png'});
-  if(link){
-    n.onclick = () => { window.focus(); window.location.href = link; };
-  }
-}
-
 
 // ── Bell pop-up: latest notifications, with "See all" at the bottom ─────────
 function _bellEsc(t){ return String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -636,13 +627,21 @@ async function bellMarkRead(){
     if(nb){ nb.textContent = '0'; nb.style.display = 'none'; }
   }catch(e){}
 }
+function bellEnableRefresh(){
+  var b = document.getElementById('bell-enable'); if(!b) return;
+  if(!('Notification' in window)){ b.style.display = 'none'; return; }
+  if(Notification.permission === 'default'){ b.style.display = 'block'; b.textContent = '🔔 Turn on pop-up alerts on this device'; b.disabled = false; }
+  else if(Notification.permission === 'denied'){ b.style.display = 'block'; b.textContent = 'Pop-up alerts are blocked - allow them in the browser\'s site settings'; b.disabled = true; }
+  else b.style.display = 'none';
+}
+function bellEnable(){ ezrEnableNotifications(bellEnableRefresh); }
 function toggleBell(ev){
   if(ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button === 1)) return true;   // open in new tab as normal
   const pop = document.getElementById('bell-pop'), btn = document.getElementById('bell-btn');
   const open = !pop.classList.contains('open');
   pop.classList.toggle('open', open);
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  if(open) loadBell().then(bellMarkRead);
+  if(open){ bellEnableRefresh(); loadBell().then(bellMarkRead); }
   return false;
 }
 document.addEventListener('click', function(e){
@@ -654,14 +653,20 @@ document.addEventListener('keydown', function(e){
 });
 
 let _lastKnownTeamPk = 0;
+let _curN = null, _curM = null;     // newest notification / message this window has already announced
+let _pulseBusy = false;
 
 async function pollCounts(){
-  if(document.hidden) return;   // don't poll from a background tab
+  if(_pulseBusy) return;            // never run two checks at once
+  _pulseBusy = true;
   try{
-    var r = await fetch('/api/pulse/');
+    ezrMarkVisible();
+    if(_curN === null) _curN = ezrCursorGet('n');
+    if(_curM === null) _curM = ezrCursorGet('m');
+    var q = (_curN !== null && _curM !== null) ? `?n=${_curN}&m=${_curM}` : '';
+    var r = await fetch('/api/pulse/' + q, {cache:'no-store'});
     if(!r.ok) return;
     var d = await r.json();
-    if(d.fired && d.fired.length && typeof showReminderToasts === 'function') showReminderToasts(d.fired);
     var nb = document.getElementById('notif-badge');
     if(nb){ nb.textContent=d.count; nb.style.display=d.count>0?'flex':'none'; }
     var mb = document.getElementById('msg-badge');
@@ -669,8 +674,7 @@ async function pollCounts(){
 
     // Team chat has no per-user read/unread tracking server-side (it's a
     // shared channel, not addressed to anyone specifically), so "seen" is
-    // tracked here in localStorage instead - good enough for a lightweight
-    // new-activity indicator, at the cost of not syncing across devices.
+    // tracked here in localStorage instead.
     var tb = document.getElementById('team-badge');
     if(d.latest_team_pk) _lastKnownTeamPk = d.latest_team_pk;
     if(tb && d.latest_team_pk){
@@ -678,26 +682,22 @@ async function pollCounts(){
       tb.style.display = d.latest_team_pk > lastSeenTeamPk ? 'flex' : 'none';
     }
 
-    // Toast for genuinely new items only — the first poll after page load
-    // just records what's already there as the baseline, without popping
-    // a toast for notifications that were sitting unread before we arrived.
-    if(!_toastBaselineSet){
-      _lastNotifId = d.latest_notif ? d.latest_notif.id : null;
-      _lastMsgId = d.latest_msg ? d.latest_msg.id : null;
-      _toastBaselineSet = true;
+    if(q === ''){
+      // First time on this device: start from what already exists, announce nothing old.
+      _curN = d.notif_max; _curM = d.msg_max;
     } else {
-      if(d.latest_notif && d.latest_notif.id !== _lastNotifId){
-        showToast('Notification', d.latest_notif.text, d.latest_notif.link);
-        notifyDesktop('EZR Project Tracker', d.latest_notif.text, d.latest_notif.link);
-        _lastNotifId = d.latest_notif.id;
-      }
-      if(d.latest_msg && d.latest_msg.id !== _lastMsgId){
-        showToast(`Message from ${d.latest_msg.sender}`, d.latest_msg.text, d.latest_msg.link);
-        notifyDesktop(`Message from ${d.latest_msg.sender}`, d.latest_msg.text, d.latest_msg.link);
-        _lastMsgId = d.latest_msg.id;
-      }
+      // Every new item is announced (not just the newest), each exactly once.
+      (d.new_notifs || []).forEach(function(n){
+        ezrAnnounce('n' + n.id, 'EZR Project Tracker', n.text, {kind:'Notification', link:n.link});
+      });
+      (d.new_msgs || []).forEach(function(m){
+        ezrAnnounce('m' + m.id, 'Message from ' + m.sender, m.text, {kind:'Message from ' + m.sender, link:m.link});
+      });
+      _curN = Math.max(_curN, d.notif_max); _curM = Math.max(_curM, d.msg_max);
     }
+    ezrCursorSet('n', _curN); ezrCursorSet('m', _curM);
   }catch(e){}
+  finally{ _pulseBusy = false; }
 }
 
 function markTeamChatSeen(){
@@ -708,12 +708,12 @@ function markTeamChatSeen(){
     if(_lastKnownTeamPk) localStorage.setItem('ezr_last_seen_team_pk', String(_lastKnownTeamPk));
   }catch(e){}
 }
-if('Notification' in window && Notification.permission === 'default'){
-  Notification.requestPermission();
-}
 pollCounts();
-setInterval(pollCounts, 30000);
-document.addEventListener('visibilitychange', function(){ if(!document.hidden) pollCounts(); });
+// Keep checking even when the window is hidden (just more slowly) so nothing is missed.
+(function schedulePulse(){
+  setTimeout(function(){ pollCounts(); schedulePulse(); }, document.hidden ? 30000 : 15000);
+})();
+ezrOnReturn(pollCounts);
 </script>
 {% load project_extras %}
 {% block extra_js %}{% endblock %}
@@ -723,26 +723,6 @@ window.USER_COLOURS = {% user_colour_map %};
 window.userColour = function(id){ return USER_COLOURS[id] || '#6b7280'; };
 </script>
 <script>
-// ── Reminder toasts (reminders are checked by the combined pulse poll above) ──
-{% if user.is_authenticated %}
-function showReminderToasts(fired){
-  fired.forEach(rem => {
-    const badge = document.getElementById('notif-badge');
-    if(badge){
-      const current = parseInt(badge.textContent) || 0;
-      badge.textContent = current + 1;
-      badge.style.display = 'flex';
-    }
-    const toast = document.createElement('div');
-    toast.innerHTML = `🔔 <strong>Reminder:</strong> ${rem.message} <a href="${rem.link}" style="color:#fff;margin-left:.5rem;text-decoration:underline;">Open</a>`;
-    toast.style.cssText = 'position:fixed;bottom:1.5rem;right:1.5rem;background:#7c3aed;color:#fff;padding:.85rem 1.2rem;border-radius:8px;font-size:.88rem;z-index:9999;box-shadow:0 4px 16px rgba(0,0,0,.3);max-width:340px;cursor:pointer;';
-    toast.onclick = () => { window.location.href = rem.link; };
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 8000);
-  });
-}
-{% endif %}
-
 function toggleMobileMenu(){
   const sb = document.querySelector('.left-sidebar');
   const overlay = document.getElementById('mobile-overlay');

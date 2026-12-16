@@ -457,7 +457,10 @@ async function loadOlder(){
 // person's replies show up without needing a manual page refresh.
 let LAST_MSG_ID = {{ last_msg_id|default:0 }};
 const AV_COLOURS_POLL = ['#d4700a','#2563eb','#16a34a','#9333ea','#dc2626','#0891b2','#ca8a04','#be185d'];
+let _pollBusyPm = false;
 async function pollConversation(){
+  if(_pollBusyPm) return;       // never run two checks at once (that caused doubled messages)
+  _pollBusyPm = true;
   try{
     const r = await fetch(`/messages/${ACTIVE_USER_ID}/poll/?after=${LAST_MSG_ID}`);
     if(!r.ok) return;
@@ -466,8 +469,9 @@ async function pollConversation(){
     if(!d.messages.length) return;
     const box = document.getElementById('chat-messages');
     for(const m of d.messages){
-      LAST_MSG_ID = m.id;
+      LAST_MSG_ID = Math.max(LAST_MSG_ID, m.id);
       if(m.is_me) continue;  // our own sends are already appended at send-time
+      if(document.getElementById(`pm-${m.id}`)) continue;   // already on screen
       const parts = m.sender.split(' ');
       const initials = parts.length > 1 ? (parts[0][0] + parts[parts.length-1][0]).toUpperCase() : parts[0][0].toUpperCase();
       const colour = window.userColour ? window.userColour({{ active_user.pk }}) : AV_COLOURS_POLL[{{ active_user.pk }} % 8];
@@ -480,8 +484,10 @@ async function pollConversation(){
     }
     box.scrollTop = box.scrollHeight;
   }catch(e){ /* network blip — just try again next interval */ }
+  finally{ _pollBusyPm = false; }
 }
 setInterval(function(){ if(!document.hidden) pollConversation(); }, 3000);
+ezrOnReturn(pollConversation);   // catch up the moment the window comes back
 {% endif %}
 
 // ── Drag & drop a photo/PDF onto the message box to attach it ───────────────
@@ -508,6 +514,6 @@ function setupFileDrop(row, input, onPicked){
 ['dragover','drop'].forEach(ev => window.addEventListener(ev, e => {
   if(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
 }));
-setupFileDrop(document.querySelector('.chat-input-row'), document.getElementById('msg-photo-input'), handlePhotoSelect);
+if(document.getElementById('msg-photo-input')) setupFileDrop(document.querySelector('.chat-input-row'), document.getElementById('msg-photo-input'), handlePhotoSelect);
 </script>
 {% endblock %}

@@ -184,3 +184,69 @@ class BellAndChatTests(TestCase):
         self.assertContains(r, '/messages/photo/')
         self.assertContains(r, 'This message was deleted')
         self.assertEqual(r.context['total_unread'], 0)
+
+
+class PulseAndAppTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from projects.models import Notification, Message
+        self.me = User.objects.create_user('me2', password='x', first_name='Me')
+        self.you = User.objects.create_user('you2', password='x', first_name='You')
+        self.client.login(username='me2', password='x')
+        self.N, self.M = Notification, Message
+
+    def test_baseline_has_no_new_lists_then_cursors_give_every_new_item(self):
+        d = self.client.get('/api/pulse/').json()
+        self.assertNotIn('new_notifs', d); self.assertNotIn('new_msgs', d)
+        n0, m0 = d['notif_max'], d['msg_max']
+        for t in ('a', 'b', 'c'):
+            self.N.objects.create(user=self.me, type='tag', text=t)
+        for t in ('x', 'y'):
+            self.M.objects.create(sender=self.you, recipient=self.me, text=t)
+        d = self.client.get(f'/api/pulse/?n={n0}&m={m0}').json()
+        self.assertEqual([n['text'] for n in d['new_notifs']], ['a', 'b', 'c'])   # all, not just the newest
+        self.assertEqual([m['text'] for m in d['new_msgs']], ['x', 'y'])
+        d2 = self.client.get(f"/api/pulse/?n={d['notif_max']}&m={d['msg_max']}").json()
+        self.assertEqual(d2['new_notifs'], []); self.assertEqual(d2['new_msgs'], [])   # nothing twice
+
+    def test_read_or_old_items_are_not_announced(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        old = self.N.objects.create(user=self.me, type='tag', text='old')
+        self.N.objects.filter(pk=old.pk).update(timestamp=timezone.now() - timedelta(minutes=30))
+        self.N.objects.create(user=self.me, type='tag', text='seen', read=True)
+        self.N.objects.create(user=self.me, type='message', text='chat')
+        fresh = self.N.objects.create(user=self.me, type='tag', text='fresh')
+        d = self.client.get('/api/pulse/?n=0&m=0').json()
+        self.assertEqual([n['text'] for n in d['new_notifs']], ['fresh'])
+
+    def test_due_reminder_comes_through_as_one_notification(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from projects.models import Reminder, Project
+        p = Project.objects.create(customer='Reminder Co')
+        base = self.client.get('/api/pulse/').json()
+        Reminder.objects.create(project=p, notify_user=self.me, message='Call', remind_at=timezone.now() - timedelta(minutes=1))
+        d = self.client.get(f"/api/pulse/?n={base['notif_max']}&m={base['msg_max']}").json()
+        self.assertEqual(len(d['fired']), 1)
+        self.assertEqual([n['text'] for n in d['new_notifs']], ['Call'])
+
+    def test_apps_have_separate_identities(self):
+        import json, os
+        from django.conf import settings
+        base = os.path.join(settings.BASE_DIR, 'static')
+        m = {n: json.load(open(os.path.join(base, f'{n}-manifest.json'))) for n in ('app', 'chat', 'todo')}
+        self.assertEqual(len({v['id'] for v in m.values()}), 3)
+        self.assertEqual(m['chat']['scope'], '/chat-widget/'); self.assertEqual(m['todo']['scope'], '/todo-widget/')
+        self.assertTrue(m['chat']['start_url'].startswith(m['chat']['scope']))
+        self.assertTrue(m['todo']['start_url'].startswith(m['todo']['scope']))
+
+    def test_service_worker_handles_notification_clicks(self):
+        self.assertContains(self.client.get('/sw.js'), 'notificationclick')
+
+    def test_pages_render_with_shared_helper(self):
+        for url in ('/', '/chat-widget/', '/todo-widget/', '/chat/', '/messages/'):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 200, url)
+        self.assertContains(self.client.get('/chat-widget/'), 'ezrAnnounce')
+        self.assertContains(self.client.get('/'), 'ezrAnnounce')

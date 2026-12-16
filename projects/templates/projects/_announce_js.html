@@ -1,0 +1,93 @@
+<script>
+// ── Shared "tell the person about it" helper (website, chat app, to-do app) ─────────────
+// Each open window runs its own checks. This makes sure a system notification for the same
+// item is shown only once however many windows are open, and only when nobody is looking.
+(function(){
+  if(window.ezrAnnounce) return;
+  var WIN = Math.random().toString(36).slice(2);
+  function lsGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+  function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+  var seen = {};
+
+  // A window that is on screen leaves a timestamp so the hidden ones stay quiet.
+  window.ezrMarkVisible = function(){ if(!document.hidden) lsSet('ezr_vis', String(Date.now())); };
+  function someoneIsLooking(){ return (Date.now() - Number(lsGet('ezr_vis') || 0)) < 45000; }
+
+  // Only one window gets to show the system notification for a given key.
+  function claim(key){
+    var k = 'ezr_ann_' + key;
+    if(lsGet(k)) return false;
+    lsSet(k, WIN + '|' + Date.now());
+    var v = lsGet(k) || '';
+    return v.split('|')[0] === WIN;
+  }
+  function prune(){
+    try{
+      var cut = Date.now() - 86400000;
+      for(var i = localStorage.length - 1; i >= 0; i--){
+        var k = localStorage.key(i);
+        if(k && k.indexOf('ezr_ann_') === 0){
+          var ts = Number((localStorage.getItem(k) || '').split('|')[1] || 0);
+          if(ts < cut) localStorage.removeItem(k);
+        }
+      }
+    }catch(e){}
+  }
+  prune();
+
+  function systemNotice(key, title, body, link, icon){
+    if(!('Notification' in window) || Notification.permission !== 'granted') return;
+    var opts = {body: body, silent: true, tag: key, icon: icon || '/static/icon-192.png', data: {link: link || '/'}};
+    if('serviceWorker' in navigator && navigator.serviceWorker.getRegistration){
+      navigator.serviceWorker.getRegistration('/').then(function(reg){
+        if(reg && reg.showNotification) reg.showNotification(title, opts);   // works in installed apps
+        else plain();
+      }).catch(plain);
+    } else plain();
+    function plain(){
+      try{
+        var n = new Notification(title, opts);
+        n.onclick = function(){ window.focus(); if(link) window.location.href = link; };
+      }catch(e){}
+    }
+  }
+
+  // opts: {kind, link, icon, toast:true|false}
+  window.ezrAnnounce = function(key, title, body, opts){
+    opts = opts || {};
+    if(seen[key]) return;
+    seen[key] = 1;
+    var here = window.location.pathname;
+    if(opts.link && opts.link === here) return;            // already looking at it
+    if(!document.hidden){
+      if(opts.toast !== false && typeof showToast === 'function') showToast(opts.kind || title, body, opts.link);
+      return;
+    }
+    if(someoneIsLooking()) return;                          // another window is on screen and shows it
+    if(claim(key)) systemNotice(key, title, body, opts.link, opts.icon);
+  };
+
+  // Shared "seen up to here" markers so a freshly opened window does not replay old items.
+  window.ezrCursorGet = function(name){ var v = lsGet('ezr_cur_' + name); return v === null ? null : Number(v); };
+  window.ezrCursorSet = function(name, val){
+    var cur = Number(lsGet('ezr_cur_' + name) || 0);
+    if(val > cur) lsSet('ezr_cur_' + name, String(val));
+  };
+
+  // Run fn now whenever the window comes back, regains focus, or the network returns.
+  window.ezrOnReturn = function(fn){
+    document.addEventListener('visibilitychange', function(){ if(!document.hidden){ window.ezrMarkVisible(); fn(); } });
+    window.addEventListener('focus', fn);
+    window.addEventListener('online', fn);
+    window.addEventListener('pageshow', fn);
+  };
+  document.addEventListener('visibilitychange', window.ezrMarkVisible);
+  window.ezrMarkVisible();
+
+  // Ask for permission from a click (browsers ignore requests that are not from a click).
+  window.ezrEnableNotifications = function(cb){
+    if(!('Notification' in window)){ if(cb) cb('unsupported'); return; }
+    Notification.requestPermission().then(function(p){ if(cb) cb(p); });
+  };
+})();
+</script>

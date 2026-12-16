@@ -329,7 +329,10 @@ async function deleteMsg(pk){
 // Live-poll for new team chat messages every few seconds, so messages from
 // other people appear without needing a manual page refresh.
 let LAST_TEAM_MSG_ID = {{ latest_msg_pk }};
+let _pollBusyTc = false;
 async function pollTeamChat(){
+  if(_pollBusyTc) return;       // never run two checks at once (that caused doubled messages)
+  _pollBusyTc = true;
   try{
     const r = await fetch(`/chat/poll/?after=${LAST_TEAM_MSG_ID}`);
     if(!r.ok) return;
@@ -339,8 +342,9 @@ async function pollTeamChat(){
     const box = document.getElementById('chat-messages');
     const noMsg = box.querySelector('div[style*="text-align:center"]');
     for(const m of d.messages){
-      LAST_TEAM_MSG_ID = m.id;
+      LAST_TEAM_MSG_ID = Math.max(LAST_TEAM_MSG_ID, m.id);
       if(m.is_me) continue;  // our own sends are already appended at send-time
+      if(document.getElementById(`msg-${m.id}`)) continue;   // already on screen
       if(noMsg) noMsg.remove();
       const colour = window.userColour ? window.userColour(m.user_id) : AV_COLOURS[m.user_id % 8];
       const div = document.createElement('div');
@@ -360,8 +364,10 @@ async function pollTeamChat(){
     }
     box.scrollTop = box.scrollHeight;
   }catch(e){ /* network blip — just try again next interval */ }
+  finally{ _pollBusyTc = false; }
 }
 setInterval(function(){ if(!document.hidden) pollTeamChat(); }, 3000);
+ezrOnReturn(pollTeamChat);   // catch up the moment the window comes back
 
 document.getElementById('chat-input').addEventListener('keydown', e=>{
   const dd = document.getElementById('mention-dd');

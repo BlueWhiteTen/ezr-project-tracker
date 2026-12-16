@@ -224,6 +224,7 @@
     </div>
   </div>
 
+{% include 'projects/_announce_js.html' %}
 <script>
 // Extra safety net alongside the dvh CSS fix above: some mobile browsers
 // still don't size dvh correctly against their own address bar/nav
@@ -398,6 +399,7 @@ function renderThread(msgs){
 }
 
 function appendThreadMessage(m){
+  if(document.getElementById('wm-' + m.id)) return;   // already shown
   const box = document.getElementById('thread-messages');
   if(box.querySelector('.empty-thread')) box.innerHTML = '';
   const div = document.createElement('div');
@@ -496,6 +498,7 @@ async function sendTeam(){
 }
 
 function appendTeamMessage(m){
+  if(document.getElementById('tm-' + m.id)) return;   // already shown
   const box = document.getElementById('team-messages');
   const div = document.createElement('div');
   div.className = 'team-msg' + (m.is_me ? ' team-me' : '');
@@ -526,40 +529,39 @@ function updateBadges(){
   }
 }
 
-function notifySilently(title, body){
-  if(!('Notification' in window)) return;
-  if(Notification.permission === 'granted'){
-    new Notification(title, {body, silent:true, icon:'{% static "icon-chat-192.png" %}'});
-  }
-}
-
+let _pollBusy = false;
+let curM = null;
 async function pollAll(){
-  // Private — reuses the same endpoint driving toasts on the main site
+  if(_pollBusy) return;           // never run two checks at once
+  _pollBusy = true;
+  try{ await _pollAllInner(); } finally { _pollBusy = false; }
+}
+async function _pollAllInner(){
+  ezrMarkVisible();
+  // Private messages: the same combined check the website uses
   try{
-    const r = await fetch('/notifications/count/');
+    if(curM === null) curM = ezrCursorGet('m');
+    const r = await fetch('/api/pulse/' + (curM !== null ? `?m=${curM}` : ''), {cache:'no-store'});
+    if(!r.ok) throw new Error('pulse ' + r.status);
     const d = await r.json();
     unreadPrivate = d.messages || 0;
-    if(!privateBaselineSet){
-      // First poll after load — just record what's already there (if
-      // anything) as the baseline, without notifying for messages that
-      // were sitting unread before this app was even opened. This has
-      // to be set unconditionally here, not only when a message exists,
-      // otherwise the very next genuinely new message would be wrongly
-      // treated as "the baseline" too and silently missed.
-      lastNotifiedMsgId = d.latest_msg ? d.latest_msg.id : null;
-      privateBaselineSet = true;
-    } else if(d.latest_msg && d.latest_msg.id !== lastNotifiedMsgId){
-      notifySilently(d.latest_msg.sender, d.latest_msg.text);
-      lastNotifiedMsgId = d.latest_msg.id;
+    if(curM === null){
+      curM = d.msg_max;            // first time: start from what is already there
+    } else {
+      (d.new_msgs || []).forEach(m => ezrAnnounce('m' + m.id, m.sender, m.text, {link: m.link, icon: '{% static "icon-chat-192.png" %}', toast:false}));
+      curM = Math.max(curM, d.msg_max);
     }
+    ezrCursorSet('m', curM);
     // If the open conversation is the one that just got a new message, refresh it live
-    if(activeConvoUserId && (d.latest_msg || document.getElementById('panel-private').classList.contains('active'))){
+    if(activeConvoUserId && (d.new_msgs && d.new_msgs.length || document.getElementById('panel-private').classList.contains('active'))){
       const r2 = await fetch(`/messages/${activeConvoUserId}/poll/?after=${lastPrivateSeenPk}`);
-      const d2 = await r2.json();
-      (d2.deleted_ids || []).forEach(id => markDeleted('private', id));
-      if(d2.messages.length){
-        d2.messages.forEach(appendThreadMessage);
-        lastPrivateSeenPk = Math.max(...d2.messages.map(m => m.id));
+      if(r2.ok){
+        const d2 = await r2.json();
+        (d2.deleted_ids || []).forEach(id => markDeleted('private', id));
+        if(d2.messages.length){
+          d2.messages.forEach(appendThreadMessage);
+          lastPrivateSeenPk = Math.max(lastPrivateSeenPk, ...d2.messages.map(m => m.id));
+        }
       }
     }
   } catch(e){}
@@ -567,18 +569,19 @@ async function pollAll(){
   // Team chat
   try{
     const r = await fetch(`/chat/poll/?after=${lastTeamSeenPk}`);
+    if(!r.ok) throw new Error('chat poll ' + r.status);
     const d = await r.json();
     (d.deleted_ids || []).forEach(id => markDeleted('team', id));
     if(d.messages.length){
       const isTeamTabActive = document.getElementById('panel-team').classList.contains('active');
       d.messages.forEach(m => {
         if(!m.is_me && !m.deleted){
-          if(notifiedTeamBaseline) notifySilently(m.user, m.text.replace(/<[^>]+>/g,''));
+          if(notifiedTeamBaseline) ezrAnnounce('t' + m.id, m.user, m.text.replace(/<[^>]+>/g,''), {link:'/chat-widget/', icon:'{% static "icon-chat-192.png" %}', toast:false});
           if(!isTeamTabActive) unreadTeamSinceOpen++;
         }
         if(isTeamTabActive) appendTeamMessage(m);
       });
-      lastTeamSeenPk = Math.max(...d.messages.map(m => m.id));
+      lastTeamSeenPk = Math.max(lastTeamSeenPk, ...d.messages.map(m => m.id));
     }
     notifiedTeamBaseline = true;
   } catch(e){}
@@ -586,9 +589,6 @@ async function pollAll(){
   updateBadges();
 }
 
-if('Notification' in window && Notification.permission === 'default'){
-  Notification.requestPermission();
-}
 
 // Reopen whichever private conversation was active before a refresh,
 // instead of always dropping back to the "pick a conversation" screen.
@@ -603,7 +603,10 @@ if('Notification' in window && Notification.permission === 'default'){
 })();
 
 updateBadges();
-setInterval(function(){ if(!document.hidden) pollAll(); }, 8000);
+(function schedule(){
+  setTimeout(function(){ pollAll(); schedule(); }, document.hidden ? 30000 : 4000);   // slower, never stopped, when hidden
+})();
+ezrOnReturn(pollAll);
 
 // ── Drag & drop a photo/PDF onto the message box to attach it ───────────────
 function setupFileDrop(row, input, onPicked){
@@ -634,5 +637,6 @@ function setupFileDrop(row, input, onPicked){
   setupFileDrop(input ? input.closest('.input-row') : null, input, () => handlePhotoSelect(tab));
 });
 </script>
+<script>if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});});}</script>
 </body>
 </html>

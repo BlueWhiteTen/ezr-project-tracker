@@ -5,12 +5,25 @@ SW_JS = """
 // EZR Project Tracker service worker: lets the site install as an app.
 // Pages are always fetched fresh from the server (nothing private is stored);
 // only static files (logo, icons) are cached, plus a small offline page.
-const V = 'ezr-v1';
+const V = 'ezr-v2';
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.add('/offline/')).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const link = (e.notification.data && e.notification.data.link) || '/';
+  e.waitUntil(clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
+    for (const c of list) {
+      if (c.url.endsWith(link) && 'focus' in c) return c.focus();
+    }
+    for (const c of list) {
+      if ('focus' in c && 'navigate' in c) return c.focus().then(w => w.navigate(link));
+    }
+    return clients.openWindow(link);
+  }));
 });
 self.addEventListener('fetch', e => {
   const r = e.request;
