@@ -1,0 +1,658 @@
+"""Photo categories, filters, the Bulk Photos folder and the to-do tick fix."""
+import io
+import zipfile
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+
+from projects.models import (BulkPhoto, InstallationReport, PhotoCategory, Project, ReportPhoto, TodoItem)
+
+
+def jpeg_bytes():
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new('RGB', (40, 30), (200, 50, 50)).save(b, 'JPEG')
+    return b.getvalue()
+
+
+def cat(dim, name):
+    return PhotoCategory.objects.get(dimension=dim, name=name)
+
+
+class PhotoBase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('p1', password='x', is_superuser=True, is_staff=True)
+        self.client.login(username='p1', password='x')
+        self.project = Project.objects.create(customer='Photo Co', project_name='Photo Job')
+        self.report = InstallationReport.objects.create(project=self.project)
+        self.p1 = ReportPhoto.objects.create(report=self.report, file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='a.jpg')
+        self.p2 = ReportPhoto.objects.create(report=self.report, file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='b.jpg')
+
+
+class SeedTests(PhotoBase):
+    def test_lists_match_the_spreadsheet(self):
+        self.assertEqual(sorted(PhotoCategory.objects.filter(dimension='type').values_list('name', flat=True)),
+                         ['Longspan', 'Other', 'Pallet racking', 'Trimline'])
+        tl, ls, pr = cat('type', 'Trimline'), cat('type', 'Longspan'), cat('type', 'Pallet racking')
+        self.assertEqual(set(cat('colour', 'Galvanised').types.all()), {ls})
+        self.assertEqual(set(cat('colour', 'White').types.all()), {tl})
+        self.assertIn(pr, cat('decking', 'Timber decks').types.all())
+        self.assertNotIn(pr, cat('decking', 'Mesh decks').types.all())
+        self.assertIn(tl, cat('application', 'Pigeon holes').types.all())
+        self.assertNotIn(ls, cat('application', 'Pigeon holes').types.all())
+        self.assertEqual(set(cat('operation', 'Other').types.all()), {cat('type', 'Other')})
+
+
+class CategoriseAndFilterTests(PhotoBase):
+    def post_bulk(self, **data):
+        return self.client.post(f'/photo-library/{self.project.pk}/bulk/', data)
+
+    def test_add_replace_remove(self):
+        tl, chip, mesh = cat('type', 'Trimline'), cat('decking', 'Chipboard'), cat('decking', 'Mesh decks')
+        r = self.post_bulk(action='categorise', mode='add', ids=[self.p1.pk, self.p2.pk], cats=[tl.pk, chip.pk, mesh.pk])
+        self.assertTrue(r.json()['ok'])
+        self.assertEqual(self.p1.categories.count(), 3)            # several choices in one filter
+        self.post_bulk(action='categorise', mode='remove', ids=[self.p1.pk], cats=[mesh.pk])
+        self.assertEqual(set(self.p1.categories.all()), {tl, chip})
+        self.post_bulk(action='categorise', mode='replace', ids=[self.p1.pk], cats=[cat('type', 'Longspan').pk])
+        self.assertEqual([c.name for c in self.p1.categories.all()], ['Longspan'])
+        self.assertEqual(self.p2.categories.count(), 3)            # the other photo is untouched
+
+    def test_cannot_touch_photos_of_another_project(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        foreign = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.post_bulk(action='categorise', mode='add', ids=[foreign.pk], cats=[cat('type', 'Trimline').pk])
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(foreign.categories.count(), 0)
+
+    def test_project_page_filters(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        self.p1.categories.add(tl, chip); self.p2.categories.add(tl)
+        url = f'/photo-library/{self.project.pk}/'
+        self.assertEqual(len(self.client.get(url + f'?type={tl.pk}').context['photos']), 2)
+        self.assertEqual([p.pk for p in self.client.get(url + f'?type={tl.pk}&decking={chip.pk}').context['photos']], [self.p1.pk])
+        self.assertEqual(len(self.client.get(url + f'?type={cat("type", "Longspan").pk}').context['photos']), 0)
+        self.assertEqual(len(self.client.get(url).context['photos']), 2)
+
+    def test_main_library_filter_shows_matches_across_projects_and_bulk(self):
+        tl = cat('type', 'Trimline')
+        self.p1.categories.add(tl)
+        b = BulkPhoto.objects.create(file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='x.jpg', folder='Site A', file_size=10)
+        b.categories.add(tl)
+        r = self.client.get(f'/photo-library/?type={tl.pk}')
+        self.assertEqual(r.status_code, 200)
+        labels = sorted(x['label'] for x in r.context['results'])
+        self.assertEqual(labels, ['Bulk Photos', self.project.project_name])
+        self.assertNotIn('results', self.client.get('/photo-library/').context)   # no filter = the folder view
+
+    def test_junk_filter_values_are_ignored(self):
+        self.assertEqual(self.client.get('/photo-library/?type=abc&colour=99999').status_code, 200)
+
+
+class BulkPhotoTests(PhotoBase):
+    def upload(self, name='one.jpg', data=None, folder='Job 1/Front', ctype='image/jpeg'):
+        f = SimpleUploadedFile(name, data if data is not None else jpeg_bytes(), content_type=ctype)
+        return self.client.post('/bulk-photos/upload/', {'photo': f, 'folder': folder})
+
+    def test_upload_skip_duplicate_and_block(self):
+        self.assertTrue(self.upload().json()['ok'])
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+        self.assertEqual(BulkPhoto.objects.get().folder, 'Job 1/Front')
+        self.assertTrue(self.upload().json().get('duplicate'))     # a resumed upload does not double up
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+        r = self.upload('notes.docx', b'abc', ctype='application/octet-stream').json()
+        self.assertTrue(r.get('skipped')); self.assertEqual(BulkPhoto.objects.count(), 1)
+        r = self.upload('run.exe', b'abc').json()
+        self.assertFalse(r['ok'])
+
+    def test_too_big_is_refused(self):
+        r = self.upload('big.jpg', b'0' * (26 * 1024 * 1024)).json()
+        self.assertFalse(r['ok']); self.assertIn('too large', r['error'])
+
+    def test_page_thumb_file(self):
+        self.upload()
+        pk = BulkPhoto.objects.get().pk
+        self.assertEqual(self.client.get('/bulk-photos/').status_code, 200)
+        self.assertEqual(self.client.get(f'/bulk-photo/{pk}/thumb/').status_code, 200)
+        self.assertEqual(self.client.get(f'/bulk-photo/{pk}/file/')['Content-Type'], 'image/jpeg')
+
+    def test_download_all_in_parts_keeps_folders(self):
+        from projects.views import photo_tags
+        for i in range(3):
+            self.upload(f'p{i}.jpg', folder='Job 1/Front')
+        self.upload('p0.jpg', jpeg_bytes() + b'\0', folder='Job 2')
+        old = photo_tags.ZIP_PART_BYTES
+        try:
+            photo_tags.ZIP_PART_BYTES = 1                          # force one photo per part
+            parts = self.client.get('/bulk-photos/parts/').json()['parts']
+            self.assertEqual(len(parts), 4)
+            names = []
+            for n in range(1, 5):
+                r = self.client.get(f'/bulk-photos/zip/?part={n}')
+                self.assertEqual(r.status_code, 200)
+                names += zipfile.ZipFile(io.BytesIO(b''.join(r.streaming_content))).namelist()
+        finally:
+            photo_tags.ZIP_PART_BYTES = old
+        self.assertEqual(sorted(names), ['Job 1/Front/p0.jpg', 'Job 1/Front/p1.jpg', 'Job 1/Front/p2.jpg', 'Job 2/p0.jpg'])
+        self.assertEqual(self.client.get('/bulk-photos/zip/?part=99').status_code, 404)
+
+    def test_actions(self):
+        self.upload('a.jpg'); self.upload('b.jpg', jpeg_bytes() + b'\0')
+        ids = list(BulkPhoto.objects.values_list('pk', flat=True))
+        tl = cat('type', 'Trimline')
+        self.client.post('/bulk-photos/action/', {'action': 'categorise', 'mode': 'add', 'ids': ids, 'cats': [tl.pk]})
+        self.assertEqual(tl.bulk_photos.count(), 2)
+        r = self.client.post('/bulk-photos/action/', {'action': 'download', 'ids': ids})
+        self.assertEqual(len(zipfile.ZipFile(io.BytesIO(b''.join(r.streaming_content))).namelist()), 2)
+        self.client.post('/bulk-photos/action/', {'action': 'delete', 'ids': ids[:1]})
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+
+    def test_login_required(self):
+        self.client.logout()
+        for url in ('/bulk-photos/', '/bulk-photos/parts/', '/photo-library/categories/'):
+            self.assertEqual(self.client.get(url).status_code, 302, url)
+        self.assertEqual(self.client.post('/bulk-photos/upload/').status_code, 302)
+
+
+class SettingsTests(PhotoBase):
+    def save(self, **d):
+        return self.client.post('/photo-library/categories/save/', d)
+
+    def test_superuser_can_add_rename_delete(self):
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 200)
+        ls = cat('type', 'Longspan')
+        self.assertTrue(self.save(action='add', dimension='decking', name='Wire decks', types=[ls.pk]).json()['ok'])
+        c = cat('decking', 'Wire decks'); self.assertEqual(list(c.types.all()), [ls])
+        self.assertFalse(self.save(action='add', dimension='decking', name='wire decks').json()['ok'])   # duplicate
+        self.assertTrue(self.save(action='save', id=c.pk, name='Wire mesh', types=[]).json()['ok'])
+        c.refresh_from_db(); self.assertEqual(c.name, 'Wire mesh'); self.assertEqual(c.types.count(), 0)
+        self.p1.categories.add(c)
+        self.assertTrue(self.save(action='delete', id=c.pk).json()['ok'])
+        self.assertEqual(self.p1.categories.count(), 0)
+
+    def test_normal_user_cannot(self):
+        User.objects.create_user('plain', password='x')
+        self.client.login(username='plain', password='x')
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 302)
+        self.assertEqual(self.save(action='add', dimension='colour', name='Pink').status_code, 403)
+        self.assertFalse(PhotoCategory.objects.filter(name='Pink').exists())
+
+
+class TodoTickTests(PhotoBase):
+    def test_explicit_state_beats_a_stale_view(self):
+        t = TodoItem.objects.create(user=self.user, text='Do it')
+        import json
+        def tick(val):
+            return self.client.post(f'/todo/{t.pk}/toggle/', json.dumps({'is_done': val}), content_type='application/json').json()
+        self.assertTrue(tick(True)['is_done'])
+        t.refresh_from_db(); self.assertTrue(t.is_done)
+        # the page still thinks it is unticked and ticks again: stays ticked (old code would un-tick it)
+        self.assertTrue(tick(True)['is_done'])
+        t.refresh_from_db(); self.assertTrue(t.is_done)
+        self.assertFalse(tick(False)['is_done'])
+        # no value still flips, for any older page that is still open
+        self.assertTrue(self.client.post(f'/todo/{t.pk}/toggle/').json()['is_done'])
+
+
+class FolderAndGroupTests(PhotoBase):
+    def test_categorise_whole_folder(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        url = f'/photo-library/{self.project.pk}/bulk/'
+        r = self.client.post(url, {'action': 'categorise_all', 'mode': 'add', 'cats': [tl.pk, chip.pk]})
+        self.assertEqual(r.json()['count'], 2)
+        for p in (self.p1, self.p2):
+            self.assertEqual(set(p.categories.all()), {tl, chip})
+        # a photo with an extra tag keeps it on "add", loses it on "replace"
+        self.p1.categories.add(cat('colour', 'Blue'))
+        self.client.post(url, {'action': 'categorise_all', 'mode': 'add', 'cats': [tl.pk]})
+        self.assertEqual(self.p1.categories.count(), 3)
+        self.client.post(url, {'action': 'categorise_all', 'mode': 'replace', 'cats': [tl.pk]})
+        for p in (self.p1, self.p2):
+            self.assertEqual(list(p.categories.all()), [tl])
+
+    def test_checklist_sync_adds_ticked_and_removes_unticked_shared(self):
+        from projects.views.photo_tags import common_tag_ids
+        tl, chip, blue = cat('type', 'Trimline'), cat('decking', 'Chipboard'), cat('colour', 'Blue')
+        self.p1.categories.add(tl, chip, blue); self.p2.categories.add(tl, chip)
+        url = f'/photo-library/{self.project.pk}/bulk/'
+        shared = common_tag_ids(self.report.photos.all())
+        self.assertEqual(set(shared), {tl.pk, chip.pk})
+        # untick Chipboard, tick Longspan: Chipboard goes from both, Blue (only p1) stays, Longspan added
+        ls = cat('type', 'Longspan')
+        r = self.client.post(url, {'action': 'categorise_all', 'mode': 'sync', 'cats': [tl.pk, ls.pk], 'initial': shared})
+        self.assertTrue(r.json()['ok'])
+        self.assertEqual(set(self.p1.categories.all()), {tl, ls, blue})
+        self.assertEqual(set(self.p2.categories.all()), {tl, ls})
+        # nothing ticked-and-unticked changes nothing else; selected photos use the same rule
+        r = self.client.post(url, {'action': 'categorise', 'mode': 'sync', 'ids': [self.p1.pk], 'cats': [tl.pk], 'initial': [tl.pk, ls.pk, blue.pk]})
+        self.assertEqual(set(self.p1.categories.all()), {tl})
+        self.assertEqual(set(self.p2.categories.all()), {tl, ls})
+
+    def test_popup_has_no_what_to_do_section(self):
+        r = self.client.get(f'/photo-library/{self.project.pk}/')
+        self.assertNotContains(r, 'What to do')
+        self.assertNotContains(r, 'tm-mode')
+
+    def test_folder_only_touches_its_own_project(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        foreign = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        self.client.post(f'/photo-library/{self.project.pk}/bulk/', {'action': 'categorise_all', 'mode': 'add', 'cats': [cat('type', 'Longspan').pk]})
+        self.assertEqual(foreign.categories.count(), 0)
+
+    def test_main_page_shows_common_tags_on_folder_card(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        self.p1.categories.add(tl, chip); self.p2.categories.add(tl)
+        folder = self.client.get('/photo-library/').context['folders'][0]
+        self.assertEqual(folder['tag_text'], 'Trimline')          # only what every photo has
+        self.assertContains(self.client.get('/photo-library/'), 'Categorise folder')
+
+    def test_project_page_has_folder_button_but_no_filter_bar(self):
+        r = self.client.get(f'/photo-library/{self.project.pk}/')
+        self.assertContains(r, 'Categorise folder')
+        self.assertNotContains(r, 'id="pf-form"')
+        self.assertContains(self.client.get('/photo-library/'), 'Clear filters')
+
+    def test_add_rename_delete_a_category(self):
+        def save(**d):
+            return self.client.post('/photo-library/categories/save/', d).json()
+        self.assertTrue(save(action='add_group', name='Shelf depth')['ok'])
+        self.assertFalse(save(action='add_group', name='shelf depth')['ok'])        # duplicate
+        from projects.models import PhotoGroup
+        g = PhotoGroup.objects.get(label='Shelf depth')
+        self.assertTrue(g.key.startswith('x_')); self.assertFalse(g.is_type)
+        tl = cat('type', 'Trimline')
+        self.assertTrue(save(action='add', dimension=g.key, name='300mm', types=[tl.pk])['ok'])
+        opt = PhotoCategory.objects.get(dimension=g.key, name='300mm')
+        # it shows up as a filter and in the pop-up data, and filters photos
+        from projects.views.photo_tags import tag_data
+        self.assertIn(g.key, [d['key'] for d in tag_data()['dims']])
+        self.p1.categories.add(tl, opt)
+        r = self.client.get(f'/photo-library/?{g.key}={opt.pk}')
+        self.assertEqual(len(r.context['results']), 1)
+        # rename it, then delete it: choices and tags go with it
+        self.assertTrue(save(action='save_group', key=g.key, name='Depth')['ok'])
+        g.refresh_from_db(); self.assertEqual(g.label, 'Depth')
+        self.assertTrue(save(action='delete_group', key=g.key)['ok'])
+        self.assertFalse(PhotoCategory.objects.filter(dimension=g.key).exists())
+        self.assertEqual(list(self.p1.categories.all()), [tl])
+
+    def test_main_category_can_be_renamed_not_deleted(self):
+        from projects.models import PhotoGroup
+        def save(**d):
+            return self.client.post('/photo-library/categories/save/', d)
+        self.assertTrue(save(action='save_group', key='type', name='Rack type').json()['ok'])
+        self.assertEqual(PhotoGroup.objects.get(key='type').label, 'Rack type')
+        self.assertEqual(save(action='delete_group', key='type').status_code, 400)
+        self.assertTrue(PhotoGroup.objects.filter(key='type').exists())
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 200)
+        self.assertTrue(save(action='add', dimension='type', name='Mezzanine').json()['ok'])   # new main type
+
+    def test_reorder_choices_and_categories_with_arrows(self):
+        from projects.models import PhotoGroup
+        def post(**d):
+            return self.client.post('/photo-library/categories/save/', d).json()
+        # duplicate numbers are cleaned up by a move
+        rows = list(PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'name', 'pk'))
+        PhotoCategory.objects.filter(dimension='type').update(sort_order=3)
+        first, second = rows[0], rows[1]
+        names = [c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'name', 'pk')]
+        self.assertTrue(post(action='move', id=PhotoCategory.objects.get(dimension='type', name=names[1]).pk, direction='up')['ok'])
+        new = [c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'pk')]
+        self.assertEqual(new[:2], [names[1], names[0]])
+        self.assertEqual(sorted(c.sort_order for c in PhotoCategory.objects.filter(dimension='type')), list(range(1, len(new) + 1)))
+        # moving the first up / last down is harmless
+        self.assertTrue(post(action='move', id=PhotoCategory.objects.get(dimension='type', name=new[0]).pk, direction='up')['ok'])
+        self.assertEqual([c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'pk')], new)
+        # whole categories
+        PhotoGroup.objects.filter(is_type=False).update(sort_order=2)
+        gs = list(PhotoGroup.objects.filter(is_type=False).order_by('sort_order', 'pk'))
+        self.assertTrue(post(action='move_group', key=gs[1].key, direction='up')['ok'])
+        after = list(PhotoGroup.objects.filter(is_type=False).order_by('sort_order', 'pk'))
+        self.assertEqual([g.key for g in after[:2]], [gs[1].key, gs[0].key])
+        self.assertEqual([g.sort_order for g in after], list(range(1, len(after) + 1)))
+        tg = PhotoGroup.objects.get(is_type=True)
+        self.assertFalse(post(action='move_group', key=tg.key, direction='down')['ok'])
+        r = self.client.get('/photo-library/categories/')
+        self.assertContains(r, 'pc-arrows')
+
+    def test_ordinary_user_cannot_manage_categories(self):
+        User.objects.create_user('plain2', password='x')
+        self.client.login(username='plain2', password='x')
+        r = self.client.post('/photo-library/categories/save/', {'action': 'add_group', 'name': 'Hack'})
+        self.assertEqual(r.status_code, 403)
+        from projects.models import PhotoGroup
+        self.assertFalse(PhotoGroup.objects.filter(label='Hack').exists())
+
+
+from projects.models import StaffProfile
+
+
+class HomeFreeLayoutTests(PhotoBase):
+    def test_free_layout_is_saved_cleaned_and_reloaded(self):
+        import json as _json
+        body = {'order': ['todo', 'chat'], 'hidden': [], 'pos': {
+            'todo': {'x': 0, 'y': 0, 'w': 4, 'h': 8},
+            'chat': {'x': 10, 'y': 2, 'w': 6, 'h': 99},       # too wide / too tall: clamped
+            'bogus': {'x': 0, 'y': 0, 'w': 1, 'h': 1},         # unknown tile: dropped
+            'photos': {'x': 'a'},                              # junk: dropped
+        }}
+        r = self.client.post('/home/layout/', _json.dumps(body), content_type='application/json')
+        self.assertTrue(r.json()['ok'])
+        pos = StaffProfile.objects.get(user=self.user).home_layout['pos']
+        self.assertEqual(set(pos), {'todo', 'chat'})
+        self.assertEqual(pos['chat'], {'x': 6, 'y': 2, 'w': 6, 'h': 60})
+        r = self.client.get('/')
+        self.assertContains(r, 'hg-resize')
+        self.assertEqual(r.context['home_layout']['pos']['todo']['h'], 8)
+        self.client.post('/home/layout/reset/')
+        self.assertEqual(StaffProfile.objects.get(user=self.user).home_layout, {})
+
+
+class DeleteFolderAndAppNavTests(PhotoBase):
+    def test_superuser_deletes_only_that_folders_photos(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        keep = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.client.get('/photo-library/')
+        self.assertContains(r, 'Delete folder')
+        r = self.client.post(f'/photo-library/{self.project.pk}/delete-folder/')
+        self.assertEqual(r.json(), {'ok': True, 'count': 2})
+        self.assertEqual(self.report.photos.count(), 0)
+        self.assertTrue(ReportPhoto.objects.filter(pk=keep.pk).exists())
+        self.assertTrue(Project.objects.filter(pk=self.project.pk).exists())
+        self.assertTrue(InstallationReport.objects.filter(pk=self.report.pk).exists())
+
+    def test_ordinary_user_cannot_delete_a_folder(self):
+        User.objects.create_user('plain3', password='x')
+        self.client.login(username='plain3', password='x')
+        r = self.client.post(f'/photo-library/{self.project.pk}/delete-folder/')
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.report.photos.count(), 2)
+        self.assertNotContains(self.client.get('/photo-library/'), 'Delete folder')
+
+    def test_app_back_and_refresh_buttons_are_on_pages_and_widgets(self):
+        for url in ('/', '/chat-widget/', '/todo-widget/'):
+            self.assertContains(self.client.get(url), 'app-nav', msg_prefix=url)
+
+
+class VariousAndPagingTests(PhotoBase):
+    def upload(self, url, name='v.jpg'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(url, {'photo': SimpleUploadedFile(name, jpeg_bytes(), content_type='image/jpeg'), 'folder': 'Site A'})
+
+    def test_various_is_separate_from_bulk(self):
+        from projects.models import BulkPhoto
+        self.assertTrue(self.upload('/various-photos/upload/').json()['ok'])
+        self.assertTrue(self.upload('/bulk-photos/upload/', 'b.jpg').json()['ok'])
+        self.assertEqual(BulkPhoto.objects.filter(kind='various').count(), 1)
+        self.assertEqual(BulkPhoto.objects.filter(kind='bulk').count(), 1)
+        self.assertEqual(self.upload('/various-photos/upload/').json().get('duplicate'), True)
+        r = self.client.get('/various-photos/')
+        self.assertContains(r, 'Various photos'); self.assertEqual(len(r.context['photos']), 1)
+        r = self.client.get('/bulk-photos/'); self.assertEqual(len(r.context['photos']), 1)
+        main = self.client.get('/photo-library/')
+        self.assertContains(main, 'href="/various-photos/"')
+        self.assertEqual(main.context['various_count'], 1); self.assertEqual(main.context['bulk_count'], 1)
+        parts = self.client.get('/various-photos/parts/').json()['parts']
+        self.assertEqual(sum(p['count'] for p in parts), 1)
+
+    def test_various_categorise_all_and_delete_rights(self):
+        from projects.models import BulkPhoto
+        self.upload('/various-photos/upload/', 'a.jpg'); self.upload('/various-photos/upload/', 'b.jpg')
+        tl = cat('type', 'Trimline')
+        r = self.client.post('/various-photos/action/', {'action': 'categorise_all', 'cats': [tl.pk], 'initial': []})
+        self.assertEqual(r.json()['count'], 2)
+        self.assertEqual(BulkPhoto.objects.filter(kind='various', categories=tl).count(), 2)
+        ids = list(BulkPhoto.objects.filter(kind='various').values_list('pk', flat=True))
+        User.objects.create_user('plain4', password='x'); self.client.login(username='plain4', password='x')
+        self.assertEqual(self.client.post('/various-photos/action/', {'action': 'delete', 'ids': ids}).status_code, 403)
+        self.assertTrue(self.upload('/various-photos/upload/', 'c.jpg').json()['ok'])       # anyone may upload
+        self.assertNotContains(self.client.get('/various-photos/'), 'onclick="bulkDelete()"')
+        self.client.login(username='p1', password='x')
+        self.assertEqual(self.client.post('/various-photos/action/', {'action': 'delete', 'ids': ids}).json()['count'], 2)
+
+    def test_main_library_pages_of_40_and_page_numbers(self):
+        for i in range(45):
+            pr = Project.objects.create(customer=f'Cust {i:02d}', project_name=f'Proj {i:02d}')
+            rep = InstallationReport.objects.create(project=pr)
+            ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.client.get('/photo-library/')
+        self.assertEqual(len(r.context['folders']), 40)           # 46 folders incl. the setUp one -> 40 on page 1
+        self.assertEqual(r.context['pages'], 2)
+        self.assertContains(r, 'page=2')
+        r2 = self.client.get('/photo-library/?page=2'); self.assertEqual(len(r2.context['folders']), 6)
+        self.assertEqual(self.client.get('/photo-library/?page=99').context['page'], 2)   # out of range is clamped
+
+    def test_page_links_helper(self):
+        from projects.views.photo_tags import page_links
+        self.assertEqual(page_links(1, 3), [1, 2, 3])
+        self.assertEqual(page_links(10, 20), [1, None, 8, 9, 10, 11, 12, None, 20])
+
+
+class CrmTests(PhotoBase):
+    def test_roles_are_seeded_and_editable(self):
+        from projects.models import ContactRole
+        self.assertTrue(ContactRole.objects.filter(name='Architect').exists())
+        post = lambda **d: self.client.post('/crm/roles/save/', d).json()
+        self.assertTrue(post(action='add', name='Planning consultant')['ok'])
+        self.assertFalse(post(action='add', name='architect')['ok'])
+        r = ContactRole.objects.get(name='Planning consultant')
+        self.assertTrue(post(action='rename', id=r.pk, name='Planner')['ok'])
+        first = ContactRole.objects.order_by('sort_order').first()
+        post(action='move', id=ContactRole.objects.get(name='Planner').pk, direction='up')
+        self.assertEqual(sorted(ContactRole.objects.values_list('sort_order', flat=True)), list(range(1, ContactRole.objects.count() + 1)))
+        self.assertTrue(post(action='delete', id=ContactRole.objects.get(name='Planner').pk)['ok'])
+
+    def test_add_people_to_projects_and_see_them_across_projects(self):
+        from projects.models import ContactRole, CrmPerson, CrmOrganisation, ProjectPerson
+        arch = ContactRole.objects.get(name='Architect')
+        other = Project.objects.create(customer='Other Ltd', project_name='Other job')
+        url = lambda p: f'/project/{p.pk}/people/add/'
+        r = self.client.post(url(self.project), {'name': 'Marcus Keane', 'job_title': 'Associate', 'org_name': 'Keane & Hale',
+                                                 'org_type': 'architect', 'role': arch.pk, 'note': 'drawings'})
+        self.assertTrue(r.json()['ok'])
+        person = CrmPerson.objects.get(name='Marcus Keane')
+        self.assertEqual(person.organisation.org_type, 'architect')
+        # same person on a second project, picked from search
+        self.assertTrue(self.client.post(url(other), {'person': person.pk, 'role': arch.pk}).json()['ok'])
+        self.assertFalse(self.client.post(url(other), {'person': person.pk, 'role': arch.pk}).json()['ok'])   # duplicate
+        self.assertEqual(CrmPerson.objects.count(), 1)
+        self.assertEqual(CrmOrganisation.objects.count(), 1)
+        r = self.client.get(f'/project/{self.project.pk}/people/')
+        self.assertContains(r, 'Marcus Keane'); self.assertContains(r, '1 other project')
+        self.assertContains(self.client.get(f'/crm/person/{person.pk}/'), 'Other job')
+        self.assertContains(self.client.get(f'/crm/company/{person.organisation.pk}/'), 'Other Ltd')
+        self.assertContains(self.client.get('/crm/?view=people'), 'Marcus Keane')
+        self.assertContains(self.client.get('/crm/?view=companies'), 'Keane &amp; Hale')
+        found = self.client.get('/crm/search/?q=Marc').json()
+        self.assertEqual(found['people'][0]['n'], 2)
+        link = ProjectPerson.objects.get(project=other)
+        self.assertTrue(self.client.post(f'/project/{other.pk}/people/{link.pk}/remove/').json()['ok'])
+        self.assertEqual(ProjectPerson.objects.filter(person=person).count(), 1)
+
+    def test_existing_customer_contact_becomes_a_person_without_changing_it(self):
+        from projects.models import CustomerProfile, CustomerContact, CrmPerson
+        cp = CustomerProfile.objects.create(name='Brightway')
+        cc = CustomerContact.objects.create(customer=cp, name='Dana Reed', role='PM', phone='1', email='d@x.com')
+        r = self.client.post(f'/project/{self.project.pk}/people/add/', {'contact': cc.pk})
+        self.assertTrue(r.json()['ok'])
+        p = CrmPerson.objects.get(customer_contact=cc)
+        self.assertEqual((p.name, p.job_title, p.organisation.customer_profile), ('Dana Reed', 'PM', cp))
+        cc.refresh_from_db(); self.assertEqual(cc.name, 'Dana Reed')
+        self.assertEqual(self.client.get('/crm/search/?q=Dana').json()['contacts'], [])        # no longer offered twice
+        self.assertContains(self.client.get(f'/customers/{cp.pk}/'), 'Other people on this customer')
+
+    def test_person_can_be_added_without_a_role(self):
+        from projects.models import CrmPerson, ProjectPerson
+        r = self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'No Role Nina', 'role': ''})
+        self.assertTrue(r.json()['ok'])
+        self.assertIsNone(ProjectPerson.objects.get(person__name='No Role Nina').role)
+        p = CrmPerson.objects.get(name='No Role Nina')
+        self.assertTrue(self.client.post(f'/project/{self.project.pk}/people/add/', {'person': p.pk, 'role': ''}).json()['ok'] is False)
+
+    def test_superusers_only(self):
+        User.objects.create_user('plain5', password='x'); self.client.login(username='plain5', password='x')
+        for u in ('/crm/', '/crm/roles/', f'/project/{self.project.pk}/people/'):
+            self.assertEqual(self.client.get(u).status_code, 403, u)
+        self.assertEqual(self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'X'}).status_code, 403)
+        self.assertNotContains(self.client.get('/'), 'Contacts (CRM)')
+        self.assertNotContains(self.client.get(f'/project/{self.project.pk}/edit/'), '👥 People')
+
+    def test_photo_library_layout(self):
+        r = self.client.get('/photo-library/').content.decode()
+        self.assertLess(r.index('Quote Photos'), r.index('Bulk Photos'))
+        self.assertLess(r.index('Bulk Photos'), r.index('lib-search" method'))
+        self.assertGreater(r.index('Various photos</div>'), r.index('lib-search" method'))
+
+
+class CrmStep2Tests(PhotoBase):
+    def test_usual_role_sticks_for_future_projects_only(self):
+        from projects.models import ContactRole, CrmPerson, ProjectPerson
+        arch, con = ContactRole.objects.get(name='Architect'), ContactRole.objects.get(name='Consultant') if ContactRole.objects.filter(name='Consultant').exists() else ContactRole.objects.get(name='Specifier')
+        other = Project.objects.create(customer='Other Ltd', project_name='Other job')
+        self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'Dianna', 'role': arch.pk})
+        d = CrmPerson.objects.get(name='Dianna')
+        self.assertEqual(d.usual_role, arch)                               # first role given becomes the usual role
+        self.assertEqual(self.client.get('/crm/search/?q=Dian').json()['people'][0]['role'], arch.pk)
+        # adding her elsewhere as something else does not overwrite it
+        self.client.post(f'/project/{other.pk}/people/add/', {'person': d.pk, 'role': con.pk})
+        d.refresh_from_db(); self.assertEqual(d.usual_role, arch)
+        # a no-role link, then change the usual role on the profile: past links are untouched
+        third = Project.objects.create(customer='Third', project_name='Third job')
+        self.client.post(f'/project/{third.pk}/people/add/', {'person': d.pk, 'role': ''})
+        r = self.client.post(f'/crm/person/{d.pk}/', {'action': 'usual_role', 'role': con.pk})
+        self.assertTrue(r.json()['ok'])
+        d.refresh_from_db(); self.assertEqual(d.usual_role, con)
+        self.assertEqual(ProjectPerson.objects.get(project=self.project, person=d).role, arch)
+        self.assertIsNone(ProjectPerson.objects.get(project=third, person=d).role)
+        self.assertContains(self.client.get(f'/crm/person/{d.pk}/'), 'Usual role')
+        self.assertContains(self.client.get('/crm/'), con.name)
+        self.client.post(f'/crm/person/{d.pk}/', {'action': 'usual_role', 'role': ''})
+        d.refresh_from_db(); self.assertIsNone(d.usual_role)
+
+    def test_clear_filters_button(self):
+        self.assertContains(self.client.get('/crm/?q=zzz&sort=name'), 'Clear filters')
+
+    def test_notes_with_follow_up_make_a_reminder(self):
+        from projects.models import CrmPerson, CrmNote, Reminder
+        p = CrmPerson.objects.create(name='Pat Call')
+        r = self.client.post(f'/crm/note/person/{p.pk}/add/', {'kind': 'call', 'text': 'Asked about lead times', 'follow_up': '2027-01-20'})
+        self.assertTrue(r.json()['ok'])
+        n = CrmNote.objects.get(person=p)
+        self.assertEqual(n.kind, 'call'); self.assertIsNotNone(n.reminder)
+        self.assertEqual(n.reminder.notify_user, self.user)
+        self.assertEqual(n.reminder.link, f'/crm/person/{p.pk}/')
+        self.assertIn('Pat Call', n.reminder.message)
+        self.assertContains(self.client.get(f'/crm/person/{p.pk}/'), 'Asked about lead times')
+        self.assertFalse(self.client.post(f'/crm/note/person/{p.pk}/add/', {'text': ''}).json()['ok'])
+        self.assertFalse(self.client.post(f'/crm/note/person/{p.pk}/add/', {'text': 'x', 'follow_up': 'nope'}).json()['ok'])
+        self.assertTrue(self.client.post(f'/crm/note/{n.pk}/delete/').json()['ok'])
+        self.assertFalse(Reminder.objects.filter(pk=n.reminder_id).exists())
+        # company notes work too
+        from projects.models import CrmOrganisation
+        o = CrmOrganisation.objects.create(name='Keane & Hale')
+        self.assertTrue(self.client.post(f'/crm/note/company/{o.pk}/add/', {'text': 'Met at show'}).json()['ok'])
+        self.assertContains(self.client.get(f'/crm/company/{o.pk}/'), 'Met at show')
+
+    def test_top_search_finds_people_for_superusers_only(self):
+        from projects.models import CrmPerson, CrmOrganisation
+        CrmPerson.objects.create(name='Searchable Sam'); CrmOrganisation.objects.create(name='Searchable Works')
+        types = {x['type'] for x in self.client.get('/api/so-search/?q=Searchable').json()}
+        self.assertEqual(types, {'person', 'company'})
+        User.objects.create_user('plain6', password='x'); self.client.login(username='plain6', password='x')
+        self.assertEqual(self.client.get('/api/so-search/?q=Searchable').json(), [])
+
+    def test_sidebar_is_more_compact(self):
+        self.assertContains(self.client.get('/'), '.left-sidebar a{display:block;padding:.45rem 1.2rem;')
+
+
+class CrmAddAndExportTests(PhotoBase):
+    def setUp(self):
+        super().setUp()
+        from projects.models import ContactRole, CrmOrganisation, CrmPerson
+        self.role = ContactRole.objects.get(name='Architect')
+        self.org = CrmOrganisation.objects.create(name='Arch Ltd', org_type='architect')
+        self.a = CrmPerson.objects.create(name='Dianna', organisation=self.org, email='d@arch.com', phone='1', usual_role=self.role)
+        self.b = CrmPerson.objects.create(name='Bob', email='')
+        self.c = CrmPerson.objects.create(name='Cy', email='D@ARCH.com')
+
+    def test_add_person_new_company_and_role(self):
+        from projects.models import CrmOrganisation, CrmPerson
+        r = self.client.post('/crm/person/new/', {'name': 'Eve', 'org_name': 'NewCo', 'org_type': 'contractor',
+                                                  'role': str(self.role.pk), 'email': 'e@x.com'})
+        self.assertEqual(r.status_code, 200)
+        e = CrmPerson.objects.get(name='Eve')
+        self.assertEqual(e.organisation.name, 'NewCo')
+        self.assertEqual(e.organisation.org_type, 'contractor')
+        self.assertEqual(e.usual_role, self.role)
+        self.assertEqual(r.json()['url'], '/crm/person/%d/' % e.pk)
+
+    def test_add_person_needs_name_and_warns_on_duplicate(self):
+        from projects.models import CrmPerson
+        self.assertEqual(self.client.post('/crm/person/new/', {'name': ' '}).status_code, 400)
+        r = self.client.post('/crm/person/new/', {'name': 'dianna'})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('duplicate', r.json())
+        r = self.client.post('/crm/person/new/', {'name': 'Someone', 'email': 'd@arch.com'})
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(CrmPerson.objects.filter(name='Someone').count(), 0)
+        r = self.client.post('/crm/person/new/', {'name': 'dianna', 'force': '1'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(CrmPerson.objects.filter(name__iexact='dianna').count(), 2)
+
+    def test_add_company(self):
+        from projects.models import CrmOrganisation
+        r = self.client.post('/crm/company/new/', {'name': 'Big Build', 'org_type': 'contractor', 'town': 'Oxford'})
+        self.assertEqual(r.status_code, 200)
+        o = CrmOrganisation.objects.get(name='Big Build')
+        self.assertEqual((o.org_type, o.town), ('contractor', 'Oxford'))
+        self.assertEqual(self.client.post('/crm/company/new/', {'name': 'big build'}).status_code, 409)
+        self.assertEqual(self.client.post('/crm/company/new/', {'name': ''}).status_code, 400)
+
+    def test_add_buttons_are_superuser_only(self):
+        User.objects.create_user('norm', password='x')
+        self.client.logout(); self.client.login(username='norm', password='x')
+        self.assertEqual(self.client.post('/crm/person/new/', {'name': 'X'}).status_code, 403)
+        self.assertEqual(self.client.post('/crm/company/new/', {'name': 'X'}).status_code, 403)
+        self.assertEqual(self.client.get('/crm/export/csv/').status_code, 403)
+
+    def test_csv_export_filtered_by_role(self):
+        r = self.client.get('/crm/export/csv/?role=%d' % self.role.pk)
+        self.assertEqual(r.status_code, 200)
+        text = r.content.decode('utf-8-sig')
+        lines = text.strip().splitlines()
+        self.assertEqual(lines[0], 'Name,Usual role,Company,Email,Phone,Number of projects')
+        self.assertEqual(len(lines), 2)
+        self.assertIn('Dianna,Architect,Arch Ltd,d@arch.com,1,0', lines[1])
+
+    def test_csv_export_ticked_only_and_all(self):
+        r = self.client.get('/crm/export/csv/')
+        self.assertEqual(len(r.content.decode('utf-8-sig').strip().splitlines()), 4)
+        r = self.client.get('/crm/export/csv/?ids=%d,%d' % (self.b.pk, self.c.pk))
+        body = r.content.decode('utf-8-sig')
+        self.assertIn('Bob', body); self.assertIn('Cy', body); self.assertNotIn('Dianna', body)
+
+    def test_excel_export(self):
+        from openpyxl import load_workbook
+        r = self.client.get('/crm/export/xlsx/?q=Dianna')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('spreadsheetml', r['Content-Type'])
+        ws = load_workbook(io.BytesIO(r.content)).active
+        self.assertEqual([c.value for c in ws[1]], ['Name', 'Usual role', 'Company', 'Email', 'Phone', 'Number of projects'])
+        self.assertEqual(ws.max_row, 2)
+        self.assertEqual(ws['A2'].value, 'Dianna')
+
+    def test_export_counts_projects(self):
+        from projects.models import ProjectPerson
+        ProjectPerson.objects.create(project=self.project, person=self.a, role=self.role)
+        body = self.client.get('/crm/export/csv/?q=Dianna').content.decode('utf-8-sig')
+        self.assertIn(',1\r\n', body.replace('\n\n', '\n'))
+
+    def test_contacts_page_has_buttons_and_ticks(self):
+        h = self.client.get('/crm/').content.decode()
+        for s in ('+ Add person', '+ Add company', '⬇ Excel', '⬇ CSV', '📋 Copy emails', 'class="ex-tick"', 'data-email="d@arch.com"'):
+            self.assertIn(s, h)
+        self.assertIn('Arch Ltd', h)

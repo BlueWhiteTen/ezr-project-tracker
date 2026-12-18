@@ -403,7 +403,12 @@ def customer_detail(request, pk):
     timeline.sort(key=lambda e: e['date'], reverse=True)
 
     from ..countries import COUNTRIES
+    crm_people = None
+    if request.user.is_superuser:
+        from .crm import people_on_customer_projects
+        crm_people = people_on_customer_projects(customer, projects)
     return render(request, 'projects/customer_detail.html', {
+        'crm_people': crm_people,
         'customer': customer, 'projects': projects, 'pos': pos, 'countries': COUNTRIES,
         'contacts': contacts, 'relationship_notes': relationship_notes, 'timeline': timeline,
         'delivery_addresses': delivery_addresses,

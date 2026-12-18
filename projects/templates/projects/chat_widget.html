@@ -116,13 +116,14 @@
 </head>
 <body>
 
-  <div class="tabs">
+  <div class="tabs" style="align-items:center;">
     <button class="tab-btn active" id="tab-private-btn" onclick="switchTab('private')">
       💬 Private <span class="tab-badge" id="badge-private" style="display:none;"></span>
     </button>
     <button class="tab-btn" id="tab-team-btn" onclick="switchTab('team')">
       👥 EZR Chat <span class="tab-badge" id="badge-team" style="display:none;"></span>
     </button>
+    <span style="margin-left:auto;padding-right:.4rem;">{% include "projects/_appnav.html" %}</span>
   </div>
 
   <div class="panel active" id="panel-private" style="display:flex;">

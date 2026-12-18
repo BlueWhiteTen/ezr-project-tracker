@@ -287,6 +287,7 @@ class Reminder(models.Model):
     notify_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reminders')
     created_by  = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='reminders_created')
     message     = models.CharField(max_length=300)
+    url         = models.CharField(max_length=200, blank=True, help_text='Where the reminder links to when it is not a project or event (e.g. a CRM person)')
     remind_at   = models.DateTimeField()
     sent        = models.BooleanField(default=False)
     dismissed   = models.BooleanField(default=False)
@@ -300,6 +301,8 @@ class Reminder(models.Model):
 
     @property
     def link(self):
+        if self.url:
+            return self.url
         if self.project_id:
             return f'/project/{self.project_id}/edit/'
         if self.event_id:
@@ -311,6 +314,8 @@ class Reminder(models.Model):
     def source(self):
         if self.project_id:
             return self.project.project_name
+        if self.url:
+            return '👥 Contacts'
         return '📅 Calendar'
 
 
@@ -461,6 +466,39 @@ class InstallationReport(models.Model):
         return f"Report — {self.project}"
 
 
+class PhotoGroup(models.Model):
+    """A filter on the photo library (Type, Upright colour, ...). 'type' is the main category the
+    others depend on; superusers can add and rename the rest."""
+    key        = models.CharField(max_length=20, unique=True)
+    label      = models.CharField(max_length=60)
+    sort_order = models.PositiveIntegerField(default=0)
+    is_type    = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['sort_order', 'pk']
+
+    def __str__(self):
+        return self.label
+
+
+class PhotoCategory(models.Model):
+    """One choice in a photo filter. Rows whose dimension is the 'type' group are the main categories
+    (Trimline, Longspan, ...); rows in other groups are sub-choices that become available for the
+    main categories listed in `types`. `dimension` holds the PhotoGroup key."""
+    dimension  = models.CharField(max_length=20)
+    name       = models.CharField(max_length=100)
+    sort_order = models.PositiveIntegerField(default=0)
+    types      = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='options',
+                                        limit_choices_to={'dimension': 'type'})
+
+    class Meta:
+        ordering = ['dimension', 'sort_order', 'name']
+        unique_together = [('dimension', 'name')]
+
+    def __str__(self):
+        return f'{self.dimension}: {self.name}'
+
+
 class ReportPhoto(models.Model):
     report    = models.ForeignKey(InstallationReport, on_delete=models.CASCADE, related_name='photos')
     image     = models.ImageField(upload_to='report_photos/', null=True, blank=True)
@@ -470,6 +508,49 @@ class ReportPhoto(models.Model):
     caption   = models.CharField(max_length=200, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     fitter_link = models.ForeignKey('FitterLink', null=True, blank=True, on_delete=models.SET_NULL, related_name='photos')
+    categories = models.ManyToManyField('PhotoCategory', blank=True, related_name='report_photos')
+
+    @property
+    def thumb_url(self):
+        return f'/report/photo/{self.pk}/thumb/'
+
+    @property
+    def file_url(self):
+        return f'/report/photo/{self.pk}/file/'
+
+    @property
+    def folder_label(self):
+        return ''
+
+
+class BulkPhoto(models.Model):
+    """A photo uploaded in bulk that is not linked to a project yet (sorted later)."""
+    file_data = StoredBinaryField(null=True, blank=True)
+    file_mime = models.CharField(max_length=100, blank=True)
+    file_original_name = models.CharField(max_length=200, blank=True)
+    folder = models.CharField(max_length=500, blank=True, help_text='Folder the photo was in on the uploader\'s computer')
+    file_size = models.PositiveBigIntegerField(default=0)
+    caption = models.CharField(max_length=200, blank=True)
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    categories = models.ManyToManyField('PhotoCategory', blank=True, related_name='bulk_photos')
+    kind = models.CharField(max_length=10, default='bulk', db_index=True,
+                            help_text="'bulk' = waiting to be sorted; 'various' = permanent Various photos folder")
+
+    class Meta:
+        ordering = ['folder', 'file_original_name', 'pk']
+
+    @property
+    def thumb_url(self):
+        return f'/bulk-photo/{self.pk}/thumb/'
+
+    @property
+    def file_url(self):
+        return f'/bulk-photo/{self.pk}/file/'
+
+    @property
+    def folder_label(self):
+        return self.folder
 
 
 class SurveyPhoto(models.Model):
@@ -1573,3 +1654,88 @@ class CalendarEvent(models.Model):
             return 'All day'
         t = self.start_time.strftime('%H:%M')
         return f'{t}–{self.end_time.strftime("%H:%M")}' if self.end_time else t
+
+
+
+# ── CRM: stakeholders (architects, contractors, ...) linked to projects through a role ──────────
+
+class ContactRole(models.Model):
+    """A role someone can have on a project (Architect, Main contractor, ...). Editable by superusers."""
+    name       = models.CharField(max_length=80, unique=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+
+    def __str__(self):
+        return self.name
+
+
+class CrmOrganisation(models.Model):
+    TYPES = [('customer', 'Customer'), ('architect', 'Architect'), ('contractor', 'Contractor'),
+             ('consultant', 'Consultant'), ('supplier', 'Supplier'), ('other', 'Other')]
+    name     = models.CharField(max_length=200)
+    org_type = models.CharField(max_length=20, choices=TYPES, default='other')
+    phone    = models.CharField(max_length=40, blank=True)
+    email    = models.EmailField(blank=True)
+    town     = models.CharField(max_length=100, blank=True)
+    notes    = models.TextField(blank=True)
+    customer_profile = models.ForeignKey('CustomerProfile', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_orgs',
+                                         help_text='Set when this organisation is one of your existing customers')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class CrmPerson(models.Model):
+    organisation = models.ForeignKey(CrmOrganisation, null=True, blank=True, on_delete=models.SET_NULL, related_name='people')
+    name      = models.CharField(max_length=200)
+    job_title = models.CharField(max_length=100, blank=True)
+    phone     = models.CharField(max_length=40, blank=True)
+    email     = models.EmailField(blank=True)
+    notes     = models.TextField(blank=True)
+    usual_role = models.ForeignKey('ContactRole', null=True, blank=True, on_delete=models.SET_NULL, related_name='usual_for',
+                                   help_text='Pre-filled when this person is added to a new project')
+    customer_contact = models.OneToOneField('CustomerContact', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_person',
+                                            help_text='Set when this person came from an existing customer contact')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class ProjectPerson(models.Model):
+    """'This person is the <role> on this project.'"""
+    project = models.ForeignKey('Project', on_delete=models.CASCADE, related_name='people_links')
+    person  = models.ForeignKey(CrmPerson, on_delete=models.CASCADE, related_name='project_links')
+    role    = models.ForeignKey(ContactRole, null=True, blank=True, on_delete=models.SET_NULL, related_name='links')
+    note    = models.CharField(max_length=300, blank=True)
+    added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        unique_together = [('project', 'person', 'role')]
+
+
+class CrmNote(models.Model):
+    """A dated note / call log on a person or a company, optionally with a follow-up reminder."""
+    KINDS = [('note', 'Note'), ('call', 'Call'), ('email', 'Email'), ('meeting', 'Meeting'), ('quote', 'Quote')]
+    person       = models.ForeignKey(CrmPerson, null=True, blank=True, on_delete=models.CASCADE, related_name='history')
+    organisation = models.ForeignKey(CrmOrganisation, null=True, blank=True, on_delete=models.CASCADE, related_name='history')
+    kind       = models.CharField(max_length=10, choices=KINDS, default='note')
+    text       = models.TextField()
+    follow_up  = models.DateField(null=True, blank=True)
+    reminder   = models.ForeignKey('Reminder', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']

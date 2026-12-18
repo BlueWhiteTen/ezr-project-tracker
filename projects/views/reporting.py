@@ -28,6 +28,24 @@ HOME_TILE_KEYS = ['dashboard', 'new_project', 'todo', 'reminders', 'messages',
                   'my_projects', 'chat', 'whos_off', 'latest', 'photos', 'this_week', 'pinned']
 
 
+def _clean_home_pos(raw):
+    """Free layout: {tile: {x, y, w, h}} on a 12-column grid. Anything invalid is dropped."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        if k not in HOME_TILE_KEYS or not isinstance(v, dict):
+            continue
+        try:
+            x, y, w, h = (int(v[n]) for n in ('x', 'y', 'w', 'h'))
+        except (KeyError, TypeError, ValueError):
+            continue
+        w = max(1, min(12, w)); h = max(1, min(60, h))
+        x = max(0, min(12 - w, x)); y = max(0, min(300, y))
+        out[k] = {'x': x, 'y': y, 'w': w, 'h': h}
+    return out
+
+
 @login_required
 @require_POST
 def home_layout_save(request):
@@ -41,8 +59,9 @@ def home_layout_save(request):
     # De-duplicate while keeping order
     order = list(dict.fromkeys(order))
     hidden = list(dict.fromkeys(hidden))
+    pos = _clean_home_pos(data.get('pos'))
     profile, _ = StaffProfile.objects.get_or_create(user=request.user)
-    profile.home_layout = {'order': order, 'hidden': hidden}
+    profile.home_layout = {'order': order, 'hidden': hidden, 'pos': pos}
     profile.save(update_fields=['home_layout'])
     return JsonResponse({'ok': True})
 
@@ -108,6 +127,7 @@ def home(request):
     home_layout = {
         'order': [k for k in layout.get('order', []) if k in HOME_TILE_KEYS],
         'hidden': [k for k in layout.get('hidden', []) if k in HOME_TILE_KEYS],
+        'pos': _clean_home_pos(layout.get('pos')),
     }
 
     from ..weekly import weekly_summary
@@ -233,10 +253,22 @@ def todo_due(request, pk):
 @login_required
 @require_POST
 def todo_toggle(request, pk):
+    """Set a to-do's ticked state. The page says what it wants ({"is_done": true/false}) so a page
+    showing an out-of-date list cannot flip the item the wrong way; with no value it flips."""
     item = get_object_or_404(TodoItem, pk=pk, user=request.user)
-    item.is_done = not item.is_done
-    item.save(update_fields=['is_done'])
-    if item.is_done and item.shared_from_id and item.shared_from and item.shared_from.user_id != request.user.pk:
+    want = None
+    try:
+        body = json.loads(request.body or b'{}')
+        if isinstance(body, dict) and isinstance(body.get('is_done'), bool):
+            want = body['is_done']
+    except (ValueError, TypeError):
+        pass
+    new_state = want if want is not None else (not item.is_done)
+    changed = new_state != item.is_done
+    if changed:
+        item.is_done = new_state
+        item.save(update_fields=['is_done'])
+    if changed and item.is_done and item.shared_from_id and item.shared_from and item.shared_from.user_id != request.user.pk:
         Notification.objects.create(user=item.shared_from.user, type='todo', link='/',
                                     text=f'{_uname(request.user)} completed the to-do: {item.text}'[:300])
     return JsonResponse(dict(_todo_json(item), is_done=item.is_done))
@@ -937,6 +969,13 @@ def so_search(request):
              'status': po.status, 'project_id': po.project_id, 'project_name': po.project.project_name if po.project else None}
             for po in pos
         ]
+        if request.user.is_superuser:
+            from ..models import CrmPerson, CrmOrganisation
+            for pr in CrmPerson.objects.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q)).select_related('organisation')[:5]:
+                results.append({'type': 'person', 'id': pr.id, 'name': pr.name,
+                                'sub': (pr.organisation.name if pr.organisation else '') + (' · ' + pr.job_title if pr.job_title else '')})
+            for og in CrmOrganisation.objects.filter(name__icontains=q)[:4]:
+                results.append({'type': 'company', 'id': og.id, 'name': og.name, 'sub': og.get_org_type_display()})
     return JsonResponse(results, safe=False)
 
 

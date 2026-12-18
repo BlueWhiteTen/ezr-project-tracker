@@ -190,10 +190,10 @@ h1,h2,h3,.page-title,.ph-top h1{font-family:var(--fh,var(--f));}
 
 /* LEFT SIDEBAR - fixed, starts below nav */
 .left-sidebar{position:fixed;top:78px;left:0;width:180px;height:calc(100vh - 78px);background:#1a1a1a;border-right:1px solid #333;z-index:999;display:flex;flex-direction:column;overflow-y:auto;}
-.left-sidebar a{display:block;padding:.75rem 1.2rem;color:#ccc;font-size:.875rem;font-weight:500;text-decoration:none;border-left:3px solid transparent;}
+.left-sidebar a{display:block;padding:.45rem 1.2rem;color:#ccc;font-size:.875rem;font-weight:500;text-decoration:none;border-left:3px solid transparent;}
 .left-sidebar a:hover{background:rgba(255,255,255,.08);color:#fff;}
 .left-sidebar a.sb-active{background:rgba(212,112,10,.25);color:#f08030;border-left-color:#f08030;}
-.left-sidebar .sb-section{padding:.5rem 0;}
+.left-sidebar .sb-section{padding:.3rem 0;}
 .left-sidebar .sb-section:first-of-type{flex:0 0 auto;}
 .left-sidebar .sb-spacer{flex:1;}
 .left-sidebar .sb-bottom{padding:.75rem;border-top:1px solid #333;}
@@ -432,6 +432,7 @@ select.form-input{cursor:pointer;}
     <div class="nav-so-results" id="nav-so-results"></div>
   </div>
   <div class="nav-right">
+    {% include "projects/_appnav.html" %}
     <div style="display:flex;flex-direction:column;gap:2px;">
       <a href="{% url 'team_chat' %}" onclick="markTeamChatSeen()" class="nav-icon {% if request.resolver_match.url_name == 'team_chat' %}active-nav{% endif %}" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:3px 3px 0 0;letter-spacing:.02em;">EZR Chat <span id="team-badge" style="display:none;position:static;margin-left:3px;width:8px;height:8px;border-radius:99px;background:#ef4444;"></span></a>
       <a href="{% url 'inbox' %}" class="nav-icon" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:0 0 3px 3px;letter-spacing:.02em;">Private Chat <span class="nav-badge" id="msg-badge" style="display:none;position:static;margin-left:3px;"></span></a>
@@ -461,6 +462,7 @@ select.form-input{cursor:pointer;}
   </div>
   <div class="sb-section">
     <a href="{% url 'customer_list' %}" class="{% if request.resolver_match.url_name == 'customer_list' or request.resolver_match.url_name == 'customer_detail' %}sb-active{% endif %}">Customers</a>
+    {% if request.user.is_superuser %}<a href="{% url 'crm_contacts' %}" class="{% if 'crm_' in request.resolver_match.url_name %}sb-active{% endif %}">Contacts (CRM)</a>{% endif %}
     <a href="{% url 'supplier_list' %}" class="{% if request.resolver_match.url_name == 'supplier_list' or request.resolver_match.url_name == 'supplier_detail' %}sb-active{% endif %}">Suppliers</a>
     {% if features.purchase_orders %}
     <a href="{% url 'po_list' %}" class="{% if 'po_' in request.resolver_match.url_name or request.resolver_match.url_name == 'po_list' %}sb-active{% endif %}" style="padding-left:1.8rem;font-size:.82rem;border-left:3px solid transparent;{% if 'po_' in request.resolver_match.url_name %}border-left-color:var(--acc);background:var(--acc-bg);color:var(--acc);{% endif %}">└ Purchase Orders</a>
@@ -476,11 +478,11 @@ select.form-input{cursor:pointer;}
   </div>
   <div class="sb-spacer"></div>
   <div class="sb-bottom">
-    <a href="{% url 'price_list' %}" class="{% if request.resolver_match.url_name == 'price_list' %}sb-active{% endif %}" style="display:block;padding:.6rem .85rem;margin-bottom:.4rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">💷 Price List</a>
-    <a href="{% url 'monthly_summary' %}" class="{% if request.resolver_match.url_name == 'monthly_summary' %}sb-active{% endif %}" style="display:block;padding:.6rem .85rem;margin-bottom:.4rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">📊 Projects Summary</a>
-    <a href="{% url 'activity_log' %}" class="{% if request.resolver_match.url_name == 'activity_log' %}sb-active{% endif %}" style="display:block;padding:.6rem .85rem;margin-bottom:.4rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">📋 Activity Log</a>
-    {% if user.is_superuser %}<a href="{% url 'project_bin' %}" class="{% if request.resolver_match.url_name == 'project_bin' %}sb-active{% endif %}" style="display:block;padding:.6rem .85rem;margin-bottom:.4rem;border-radius:var(--rad);">🗑 Bin</a>{% endif %}
-    <a href="{% url 'feedback_list' %}" class="{% if request.resolver_match.url_name == 'feedback_list' %}sb-active{% endif %}" style="display:block;padding:.6rem .85rem;margin-bottom:.4rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">💡 Feedback</a>
+    <a href="{% url 'price_list' %}" class="{% if request.resolver_match.url_name == 'price_list' %}sb-active{% endif %}" style="display:block;padding:.4rem .85rem;margin-bottom:.15rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">💷 Price List</a>
+    <a href="{% url 'monthly_summary' %}" class="{% if request.resolver_match.url_name == 'monthly_summary' %}sb-active{% endif %}" style="display:block;padding:.4rem .85rem;margin-bottom:.15rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">📊 Projects Summary</a>
+    <a href="{% url 'activity_log' %}" class="{% if request.resolver_match.url_name == 'activity_log' %}sb-active{% endif %}" style="display:block;padding:.4rem .85rem;margin-bottom:.15rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">📋 Activity Log</a>
+    {% if user.is_superuser %}<a href="{% url 'project_bin' %}" class="{% if request.resolver_match.url_name == 'project_bin' %}sb-active{% endif %}" style="display:block;padding:.4rem .85rem;margin-bottom:.15rem;border-radius:var(--rad);">🗑 Bin</a>{% endif %}
+    <a href="{% url 'feedback_list' %}" class="{% if request.resolver_match.url_name == 'feedback_list' %}sb-active{% endif %}" style="display:block;padding:.4rem .85rem;margin-bottom:.15rem;border-radius:var(--rad);font-size:.875rem;font-weight:500;color:#ccc;text-decoration:none;border-left:3px solid transparent;">💡 Feedback</a>
     <button id="theme-btn" onclick="toggleTheme()">Dark mode</button>
   </div>
 </div>
@@ -570,6 +572,10 @@ if(soInput){
           if(p.type === 'po'){
             var projRef = p.project_name ? ' <span style="font-size:.75rem;color:var(--mut)">— '+p.project_name+'</span>' : ' <span style="font-size:.75rem;color:var(--mut)">— stock / no job</span>';
             return '<div class="nav-so-item" onclick="window.location=\'/purchase-orders/'+p.id+'/\'"><strong>'+p.po_number+'</strong> <span style="font-size:.72rem;color:var(--acc);">PO</span>'+projRef+'<div style="font-size:.72rem;color:var(--mut)">'+p.supplier+'</div></div>';
+          }
+          if(p.type === 'person' || p.type === 'company'){
+            var u = p.type === 'person' ? '/crm/person/' : '/crm/company/';
+            return '<div class="nav-so-item" onclick="window.location=\''+u+p.id+'/\'"><strong>'+p.name.replace(/</g,'&lt;')+'</strong> <span style="font-size:.72rem;color:var(--acc);">'+(p.type === 'person' ? 'Contact' : 'Company')+'</span><div style="font-size:.72rem;color:var(--mut)">'+(p.sub||'').replace(/</g,'&lt;')+'</div></div>';
           }
           var ref = p.project_number ? 'Ref ' + p.project_number : (p.sales_order ? 'SO ' + p.sales_order : '');
           return '<div class="nav-so-item" onclick="window.location=\'/project/'+p.id+'/edit/\'"><strong>'+p.project_name+'</strong>'+(ref?' <span style="font-size:.75rem;color:var(--mut)">'+ref+'</span>':'')+'<div style="font-size:.72rem;color:var(--mut)">'+p.customer+'</div></div>';

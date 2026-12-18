@@ -92,11 +92,15 @@ from .photos import (
     install_report, delete_report_photo, delete_satisfaction_note,
     report_photo_upload, report_sat_upload, report_photo_file,
     photo_library, photo_library_project, satisfaction_note_file,
-    photo_library_latest, photo_library_project_zip, photo_library_bulk,
+    photo_library_latest, photo_library_project_zip, photo_library_bulk, photo_library_delete_folder,
     fitting_notes_list, fitting_note_upload, fitting_note_delete,
     fitting_note_update, fitting_note_download,
     survey_photos, survey_photo_file, survey_photo_delete,
     report_photo_thumb, survey_photo_thumb,
+)
+from .photo_tags import (
+    bulk_photos, bulk_photo_upload, bulk_photo_file, bulk_photo_thumb, bulk_photos_parts, bulk_photos_zip,
+    bulk_photos_action, photo_categories_settings, photo_categories_save,
 )
 from .stock import (
     project_documents, document_download, document_delete,
@@ -120,3 +124,8 @@ from .fitting_job import (fitting_steps_save, fitting_note_hide, fitting_note_un
 
 from .pins import pin_toggle, project_activity
 from .calendar_events import calendar_event_save, calendar_event_delete
+
+from .crm import (
+    project_people, crm_search, project_people_add, project_people_remove,
+    crm_contacts, crm_person, crm_company, crm_roles, crm_roles_save, crm_note_add, crm_note_delete, crm_person_create, crm_company_create, crm_export,
+)

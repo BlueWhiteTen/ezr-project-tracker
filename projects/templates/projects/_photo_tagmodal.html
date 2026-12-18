@@ -1,0 +1,91 @@
+{# Categorise pop-up. Needs tag_data in the context. Open it with openTagModal({url, action, ids, title, note}, currentTagsCsvOrNull) #}
+{{ tag_data|json_script:"tag-data-modal" }}
+<style>
+.tm-back{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:none;align-items:center;justify-content:center;padding:1rem;}
+.tm-box{background:var(--surf);color:var(--txt);border-radius:var(--rad-lg);box-shadow:var(--shadow-md);width:min(560px,100%);max-height:90vh;overflow:auto;padding:1.2rem 1.3rem;}
+.tm-sec{margin:.8rem 0;}
+.tm-sec b{display:block;font-size:.8rem;color:var(--mut);margin-bottom:.3rem;text-transform:uppercase;letter-spacing:.04em;}
+.tm-chips{display:flex;flex-wrap:wrap;gap:.4rem;}
+.tm-chips label{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--bdr);border-radius:99px;padding:.3rem .75rem;font-size:.84rem;cursor:pointer;background:var(--surf2);}
+.tm-chips label.on{border-color:var(--acc);background:var(--acc-bg);font-weight:600;}
+.tm-chips input{accent-color:var(--acc);}
+</style>
+<div class="tm-back" id="tm-back" onclick="if(event.target===this)closeTagModal()">
+  <div class="tm-box">
+    <h3 style="margin:0 0 .2rem;font-size:1.1rem;" id="tm-title">Categorise photos</h3>
+    <div style="font-size:.8rem;color:var(--mut);" id="tm-sub"></div>
+    <div class="tm-sec"><b>Type</b><div class="tm-chips" id="tm-types"></div></div>
+    <div id="tm-subs"></div>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="closeTagModal()">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="tm-apply" onclick="applyTags()">Apply</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Categorise (single photo or the selected photos) ─────────────────────────
+const TAGS = JSON.parse(document.getElementById('tag-data-modal').textContent);
+const TM_CSRF = '{{ csrf_token }}';
+let tmTarget = null, tmChosen = new Set(), tmSingle = false, tmInitial = [];
+// target: {url, action:'categorise'|'categorise_all', ids:[...], title, note}
+function openTagModal(target, currentCsv){
+  if(target.action !== 'categorise_all' && !(target.ids || []).length) return;
+  tmTarget = target;
+  tmSingle = (target.ids || []).length === 1;
+  tmInitial = (currentCsv || '').split(',').filter(Boolean).map(Number);
+  tmChosen = new Set((currentCsv || '').split(',').filter(Boolean).map(Number));
+  const n = (target.ids || []).length;
+  document.getElementById('tm-title').textContent = target.title || (tmSingle ? 'Categorise this photo' : `Categorise ${n} photo${n>1?'s':''}`);
+  document.getElementById('tm-sub').textContent = target.note || (tmSingle ? 'Tick everything that applies to this photo.' : 'Tags all of them share are already ticked. Tick to add a tag, untick to remove it.');
+  renderTagModal();
+  document.getElementById('tm-back').style.display = 'flex';
+}
+function closeTagModal(){ document.getElementById('tm-back').style.display = 'none'; }
+function chip(id, name, checked, onchange){
+  const l = document.createElement('label'); if(checked) l.className = 'on';
+  const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked;
+  i.addEventListener('change', () => { onchange(i.checked); renderTagModal(); });
+  l.appendChild(i); l.appendChild(document.createTextNode(name)); return l;
+}
+function renderTagModal(){
+  const typeBox = document.getElementById('tm-types'); typeBox.innerHTML = '';
+  TAGS.types.forEach(t => typeBox.appendChild(chip(t.id, t.name, tmChosen.has(t.id), on => on ? tmChosen.add(t.id) : tmChosen.delete(t.id))));
+  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
+  const subs = document.getElementById('tm-subs'); subs.innerHTML = '';
+  if(!chosenTypes.length){
+    subs.innerHTML = '<div style="font-size:.82rem;color:var(--mut);">Tick a type to see its choices (colour, decking, operation, application).</div>';
+    return;
+  }
+  TAGS.dims.forEach(d => {
+    const opts = TAGS.options.filter(o => o.dim === d.key && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t))));
+    if(!opts.length) return;
+    const sec = document.createElement('div'); sec.className = 'tm-sec';
+    sec.innerHTML = `<b>${d.label}</b>`;
+    const row = document.createElement('div'); row.className = 'tm-chips';
+    opts.forEach(o => row.appendChild(chip(o.id, o.name, tmChosen.has(o.id), on => on ? tmChosen.add(o.id) : tmChosen.delete(o.id))));
+    sec.appendChild(row); subs.appendChild(sec);
+  });
+}
+async function applyTags(){
+  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
+  const visibleOpts = TAGS.options.filter(o => tmChosen.has(o.id) && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t)))).map(o => o.id);
+  const cats = chosenTypes.concat(visibleOpts);
+  const changed = cats.some(c => !tmInitial.includes(c)) || tmInitial.some(c => !cats.includes(c));
+  if(!changed){ closeTagModal(); return; }
+  const btn = document.getElementById('tm-apply'); btn.disabled = true;
+  const fd = new FormData();
+  fd.append('action', 'categorise'); fd.append('mode', 'sync');
+  tmInitial.forEach(i => fd.append('initial', i));
+  fd.set('action', tmTarget.action || 'categorise');
+  (tmTarget.ids || []).forEach(i => fd.append('ids', i));
+  cats.forEach(c => fd.append('cats', c));
+  try{
+    const r = await fetch(tmTarget.url, {method:'POST', headers:{'X-CSRFToken':TM_CSRF}, body:fd});
+    const d = await r.json().catch(() => ({ok:false}));
+    if(d.ok) location.reload(); else { alert(d.error || 'That did not work. Please try again.'); btn.disabled = false; }
+  }catch(e){ alert('Could not reach the server. Please try again.'); btn.disabled = false; }
+}
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeTagModal(); });
+
+</script>

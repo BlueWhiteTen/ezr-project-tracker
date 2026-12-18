@@ -1,0 +1,12 @@
+{# Page numbers. Needs: pages, page, page_links, has_prev, has_next, qs_keep #}
+{% if pages > 1 %}
+<div class="pg-nums" style="display:flex;gap:.3rem;align-items:center;justify-content:center;flex-wrap:wrap;margin:1.2rem 0;font-size:.85rem;">
+  {% if has_prev %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'-1' }}">← Previous</a>{% endif %}
+  {% for n in page_links %}
+    {% if n is None %}<span style="color:var(--mut);padding:0 .2rem;">…</span>
+    {% elif n == page %}<span class="btn btn-primary btn-sm" style="pointer-events:none;min-width:34px;justify-content:center;">{{ n }}</span>
+    {% else %}<a class="btn btn-ghost btn-sm" style="min-width:34px;justify-content:center;" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ n }}">{{ n }}</a>{% endif %}
+  {% endfor %}
+  {% if has_next %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'1' }}">Next →</a>{% endif %}
+</div>
+{% endif %}

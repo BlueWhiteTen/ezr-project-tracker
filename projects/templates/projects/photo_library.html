@@ -12,13 +12,26 @@
 .folder-body{padding:.8rem .9rem;}
 .folder-name{font-weight:600;font-size:.92rem;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .folder-meta{font-size:.74rem;color:var(--mut);margin-top:2px;}
+.res-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:1rem;}
+.res-card{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);overflow:hidden;box-shadow:var(--shadow);}
+.res-card img{width:100%;height:150px;object-fit:cover;display:block;cursor:zoom-in;}
+.res-body{padding:.5rem .7rem;font-size:.74rem;color:var(--mut);}
+.res-body a{font-weight:600;font-size:.8rem;color:var(--txt);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.res-tags{color:var(--acc);font-weight:600;margin-top:2px;}
+.folder-item{position:relative;}
+.folder-tagbtn{position:absolute;top:8px;left:8px;z-index:3;background:var(--surf);color:var(--txt);border:1px solid var(--bdr2);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
+.folder-delbtn{position:absolute;top:38px;left:8px;z-index:3;background:var(--surf);color:var(--red);border:1px solid var(--red);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
+.folder-delbtn:hover{background:var(--red);color:var(--surf);border-color:var(--red);}
+.folder-tagbtn:hover{background:var(--acc-bg);color:var(--acc);border-color:var(--acc);}
+.folder-tags{font-size:.72rem;color:var(--acc);font-weight:600;margin-top:3px;}
 .lib-empty{color:var(--mut2);font-size:.9rem;padding:2rem 0;text-align:center;}
 {% endblock %}
 {% block content %}
 <h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.4rem;">📷 Photo Library</h1>
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">As-built photos from installation reports, one folder per project.</p>
 
-<a href="{% url 'quote_photos_list' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+<div style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.4rem;">
+<a href="{% url 'quote_photos_list' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0;flex:1 1 300px;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
   <div style="font-size:1.6rem;">🗂</div>
   <div style="flex:1;">
     <div style="font-weight:600;font-size:.95rem;">Quote Photos</div>
@@ -26,19 +39,61 @@
   </div>
   <div style="color:var(--mut2);">→</div>
 </a>
+<a href="{% url 'bulk_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0;flex:1 1 300px;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+  <div style="font-size:1.6rem;">📦</div>
+  <div style="flex:1;">
+    <div style="font-weight:600;font-size:.95rem;">Bulk Photos</div>
+    <div style="font-size:.78rem;color:var(--mut);">{{ bulk_count }} photo{{ bulk_count|pluralize }} waiting to be sorted · upload whole folders here</div>
+  </div>
+  <div style="color:var(--mut2);">→</div>
+</a>
+</div>
+
+{% include 'projects/_photo_filters.html' %}
 
 <div style="margin-bottom:1rem;">
   <a href="{% url 'photo_library_latest' %}" class="btn btn-ghost btn-sm">🕒 Latest uploads</a>
-  <span style="color:var(--mut);font-size:.8rem;margin-left:.6rem;">Folders sorted by project name A–Z</span>
+  {% if user.is_superuser %}<a href="{% url 'photo_categories' %}" class="btn btn-ghost btn-sm">⚙ Manage categories</a>{% endif %}
+  <span style="color:var(--mut);font-size:.8rem;margin-left:.6rem;">Folders sorted by project name A–Z · 40 per page{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</span>
 </div>
 
 <form class="lib-search" method="get">
   <input type="text" name="q" value="{{ query }}" placeholder="Search by project, customer or location…" onchange="this.form.submit()">
 </form>
 
-{% if folders %}
+<a href="{% url 'various_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--acc-bdr,var(--bdr));border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0 0 1.2rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+  <div style="font-size:1.6rem;">🖼</div>
+  <div style="flex:1;">
+    <div style="font-weight:600;font-size:.95rem;">Various photos</div>
+    <div style="font-size:.78rem;color:var(--mut);">{{ various_count }} photo{{ various_count|pluralize }} · a permanent folder for photos that do not belong to a project</div>
+  </div>
+  <div style="color:var(--mut2);">→</div>
+</a>
+
+{% if sel %}
+  {% if results %}
+  <p style="color:var(--mut);font-size:.85rem;margin-bottom:.8rem;">{{ result_total }} matching photo{{ result_total|pluralize }}{% if result_total > result_shown %} · showing the newest {{ result_shown }}{% endif %}</p>
+  <div class="res-grid">
+    {% for r in results %}
+    <div class="res-card">
+      <img src="{{ r.photo.thumb_url }}?s=400" data-full="{{ r.photo.file_url }}" loading="lazy" alt="" onclick="window.open(this.dataset.full, '_blank')">
+      <div class="res-body">
+        <a href="{{ r.link }}" title="{{ r.label }}">{{ r.label }}</a>
+        {% if r.sub %}<div>{{ r.sub }}</div>{% endif %}
+        <div class="res-tags">{{ r.photo.tag_text }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="lib-empty">No photos match those filters yet. Photos only show here once they have been categorised inside a project or in Bulk Photos.</div>
+  {% endif %}
+{% elif folders %}
 <div class="folder-grid">
   {% for f in folders %}
+  <div class="folder-item">
+  <button type="button" class="folder-tagbtn" onclick="openTagModal({url: '/photo-library/{{ f.project.pk }}/bulk/', action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ f.count }} photo{{ f.count|pluralize }} in “{{ f.project.project_name|escapejs }}”. Tick the tags to set.'}, '{{ f.common_ids }}')">🏷 Categorise folder</button>
+  {% if user.is_superuser %}<button type="button" class="folder-delbtn" onclick="deleteFolder({{ f.project.pk }}, '{{ f.project.project_name|escapejs }}', {{ f.count }})">🗑 Delete folder</button>{% endif %}
   <a href="{% url 'photo_library_project' f.project.pk %}" class="folder-card">
     <div class="folder-cover">
       <img src="{% url 'report_photo_thumb' f.cover.pk %}?s=500" loading="lazy" alt="{{ f.project.project_name }}">
@@ -51,10 +106,25 @@
         {% if f.project.project_number %}Ref {{ f.project.project_number }}{% if f.project.sales_order %} · SO {{ f.project.sales_order }}{% endif %}{% elif f.project.sales_order %}SO {{ f.project.sales_order }}{% endif %}
       </div>
       <div class="folder-meta">Uploaded {{ f.updated_at|date:"d M Y" }}</div>
+      {% if f.tag_text %}<div class="folder-tags">{{ f.tag_text }}</div>{% endif %}
     </div>
   </a>
+  </div>
   {% endfor %}
 </div>
+{% include 'projects/_pager.html' %}
+{% include 'projects/_photo_tagmodal.html' %}
+<script>
+async function deleteFolder(pk, name, count){
+  if(!confirm('Delete the folder "' + name + '" from the Photo Library?\n\nThis permanently deletes its ' + count + ' photo' + (count === 1 ? '' : 's') + '. The project itself is not touched. This cannot be undone.')) return;
+  try{
+    const r = await fetch('/photo-library/' + pk + '/delete-folder/', {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}});
+    const d = await r.json().catch(() => ({ok:false}));
+    if(d.ok){ location.href = '{% url "photo_library" %}'; } else { alert(d.error || 'That did not work. Please try again.'); }
+  }catch(e){ alert('Could not reach the server. Please try again.'); }
+}
+</script>
+
 {% else %}
 <div class="lib-empty">
   {% if query %}No projects found for "{{ query }}".{% else %}No installation photos uploaded yet.{% endif %}
