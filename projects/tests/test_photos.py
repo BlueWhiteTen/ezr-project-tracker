@@ -506,3 +506,64 @@ class CrmTests(PhotoBase):
         self.assertLess(r.index('Quote Photos'), r.index('Bulk Photos'))
         self.assertLess(r.index('Bulk Photos'), r.index('lib-search" method'))
         self.assertGreater(r.index('Various photos</div>'), r.index('lib-search" method'))
+
+
+class CrmStep2Tests(PhotoBase):
+    def test_usual_role_sticks_for_future_projects_only(self):
+        from projects.models import ContactRole, CrmPerson, ProjectPerson
+        arch, con = ContactRole.objects.get(name='Architect'), ContactRole.objects.get(name='Consultant') if ContactRole.objects.filter(name='Consultant').exists() else ContactRole.objects.get(name='Specifier')
+        other = Project.objects.create(customer='Other Ltd', project_name='Other job')
+        self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'Dianna', 'role': arch.pk})
+        d = CrmPerson.objects.get(name='Dianna')
+        self.assertEqual(d.usual_role, arch)                               # first role given becomes the usual role
+        self.assertEqual(self.client.get('/crm/search/?q=Dian').json()['people'][0]['role'], arch.pk)
+        # adding her elsewhere as something else does not overwrite it
+        self.client.post(f'/project/{other.pk}/people/add/', {'person': d.pk, 'role': con.pk})
+        d.refresh_from_db(); self.assertEqual(d.usual_role, arch)
+        # a no-role link, then change the usual role on the profile: past links are untouched
+        third = Project.objects.create(customer='Third', project_name='Third job')
+        self.client.post(f'/project/{third.pk}/people/add/', {'person': d.pk, 'role': ''})
+        r = self.client.post(f'/crm/person/{d.pk}/', {'action': 'usual_role', 'role': con.pk})
+        self.assertTrue(r.json()['ok'])
+        d.refresh_from_db(); self.assertEqual(d.usual_role, con)
+        self.assertEqual(ProjectPerson.objects.get(project=self.project, person=d).role, arch)
+        self.assertIsNone(ProjectPerson.objects.get(project=third, person=d).role)
+        self.assertContains(self.client.get(f'/crm/person/{d.pk}/'), 'Usual role')
+        self.assertContains(self.client.get('/crm/'), con.name)
+        self.client.post(f'/crm/person/{d.pk}/', {'action': 'usual_role', 'role': ''})
+        d.refresh_from_db(); self.assertIsNone(d.usual_role)
+
+    def test_clear_filters_button(self):
+        self.assertContains(self.client.get('/crm/?q=zzz&sort=name'), 'Clear filters')
+
+    def test_notes_with_follow_up_make_a_reminder(self):
+        from projects.models import CrmPerson, CrmNote, Reminder
+        p = CrmPerson.objects.create(name='Pat Call')
+        r = self.client.post(f'/crm/note/person/{p.pk}/add/', {'kind': 'call', 'text': 'Asked about lead times', 'follow_up': '2027-01-20'})
+        self.assertTrue(r.json()['ok'])
+        n = CrmNote.objects.get(person=p)
+        self.assertEqual(n.kind, 'call'); self.assertIsNotNone(n.reminder)
+        self.assertEqual(n.reminder.notify_user, self.user)
+        self.assertEqual(n.reminder.link, f'/crm/person/{p.pk}/')
+        self.assertIn('Pat Call', n.reminder.message)
+        self.assertContains(self.client.get(f'/crm/person/{p.pk}/'), 'Asked about lead times')
+        self.assertFalse(self.client.post(f'/crm/note/person/{p.pk}/add/', {'text': ''}).json()['ok'])
+        self.assertFalse(self.client.post(f'/crm/note/person/{p.pk}/add/', {'text': 'x', 'follow_up': 'nope'}).json()['ok'])
+        self.assertTrue(self.client.post(f'/crm/note/{n.pk}/delete/').json()['ok'])
+        self.assertFalse(Reminder.objects.filter(pk=n.reminder_id).exists())
+        # company notes work too
+        from projects.models import CrmOrganisation
+        o = CrmOrganisation.objects.create(name='Keane & Hale')
+        self.assertTrue(self.client.post(f'/crm/note/company/{o.pk}/add/', {'text': 'Met at show'}).json()['ok'])
+        self.assertContains(self.client.get(f'/crm/company/{o.pk}/'), 'Met at show')
+
+    def test_top_search_finds_people_for_superusers_only(self):
+        from projects.models import CrmPerson, CrmOrganisation
+        CrmPerson.objects.create(name='Searchable Sam'); CrmOrganisation.objects.create(name='Searchable Works')
+        types = {x['type'] for x in self.client.get('/api/so-search/?q=Searchable').json()}
+        self.assertEqual(types, {'person', 'company'})
+        User.objects.create_user('plain6', password='x'); self.client.login(username='plain6', password='x')
+        self.assertEqual(self.client.get('/api/so-search/?q=Searchable').json(), [])
+
+    def test_sidebar_is_more_compact(self):
+        self.assertContains(self.client.get('/'), '.left-sidebar a{display:block;padding:.45rem 1.2rem;')

@@ -287,6 +287,7 @@ class Reminder(models.Model):
     notify_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reminders')
     created_by  = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='reminders_created')
     message     = models.CharField(max_length=300)
+    url         = models.CharField(max_length=200, blank=True, help_text='Where the reminder links to when it is not a project or event (e.g. a CRM person)')
     remind_at   = models.DateTimeField()
     sent        = models.BooleanField(default=False)
     dismissed   = models.BooleanField(default=False)
@@ -300,6 +301,8 @@ class Reminder(models.Model):
 
     @property
     def link(self):
+        if self.url:
+            return self.url
         if self.project_id:
             return f'/project/{self.project_id}/edit/'
         if self.event_id:
@@ -311,6 +314,8 @@ class Reminder(models.Model):
     def source(self):
         if self.project_id:
             return self.project.project_name
+        if self.url:
+            return '👥 Contacts'
         return '📅 Calendar'
 
 
@@ -1693,6 +1698,8 @@ class CrmPerson(models.Model):
     phone     = models.CharField(max_length=40, blank=True)
     email     = models.EmailField(blank=True)
     notes     = models.TextField(blank=True)
+    usual_role = models.ForeignKey('ContactRole', null=True, blank=True, on_delete=models.SET_NULL, related_name='usual_for',
+                                   help_text='Pre-filled when this person is added to a new project')
     customer_contact = models.OneToOneField('CustomerContact', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_person',
                                             help_text='Set when this person came from an existing customer contact')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1716,3 +1723,19 @@ class ProjectPerson(models.Model):
     class Meta:
         ordering = ['created_at']
         unique_together = [('project', 'person', 'role')]
+
+
+class CrmNote(models.Model):
+    """A dated note / call log on a person or a company, optionally with a follow-up reminder."""
+    KINDS = [('note', 'Note'), ('call', 'Call'), ('email', 'Email'), ('meeting', 'Meeting'), ('quote', 'Quote')]
+    person       = models.ForeignKey(CrmPerson, null=True, blank=True, on_delete=models.CASCADE, related_name='history')
+    organisation = models.ForeignKey(CrmOrganisation, null=True, blank=True, on_delete=models.CASCADE, related_name='history')
+    kind       = models.CharField(max_length=10, choices=KINDS, default='note')
+    text       = models.TextField()
+    follow_up  = models.DateField(null=True, blank=True)
+    reminder   = models.ForeignKey('Reminder', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']

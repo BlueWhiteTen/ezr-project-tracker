@@ -969,6 +969,13 @@ def so_search(request):
              'status': po.status, 'project_id': po.project_id, 'project_name': po.project.project_name if po.project else None}
             for po in pos
         ]
+        if request.user.is_superuser:
+            from ..models import CrmPerson, CrmOrganisation
+            for pr in CrmPerson.objects.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q)).select_related('organisation')[:5]:
+                results.append({'type': 'person', 'id': pr.id, 'name': pr.name,
+                                'sub': (pr.organisation.name if pr.organisation else '') + (' · ' + pr.job_title if pr.job_title else '')})
+            for og in CrmOrganisation.objects.filter(name__icontains=q)[:4]:
+                results.append({'type': 'company', 'id': og.id, 'name': og.name, 'sub': og.get_org_type_display()})
     return JsonResponse(results, safe=False)
 
 

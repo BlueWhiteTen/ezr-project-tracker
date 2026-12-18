@@ -65,15 +65,16 @@ function searchPeople(){
     if(!q){ box.style.display = 'none'; return; }
     const d = await (await fetch('{% url "crm_search" %}?q=' + encodeURIComponent(q))).json();
     let h = '';
-    d.people.forEach(p => h += `<div onclick="pick('person',${p.id},'${esc(p.name).replace(/'/g,"&#39;")}')">${esc(p.name)} <small>${esc(p.org)}${p.job ? ' · ' + esc(p.job) : ''} · on ${p.n} project${p.n==1?'':'s'}</small></div>`);
+    d.people.forEach(p => h += `<div onclick="pick('person',${p.id},'${esc(p.name).replace(/'/g,"&#39;")}','${p.role}')">${esc(p.name)} <small>${esc(p.org)}${p.job ? ' · ' + esc(p.job) : ''} · on ${p.n} project${p.n==1?'':'s'}</small></div>`);
     d.contacts.forEach(c => h += `<div onclick="pick('contact',${c.id},'${esc(c.name).replace(/'/g,"&#39;")}')">${esc(c.name)} <small>customer contact · ${esc(c.org)}${c.job ? ' · ' + esc(c.job) : ''}</small></div>`);
     h += `<div onclick="newPerson()" style="color:var(--acc);font-weight:600;">+ Create a new person “${esc(q)}”</div>`;
     box.innerHTML = h; box.style.display = 'block';
     document.getElementById('org-list').innerHTML = d.orgs.map(o => `<option value="${esc(o.name)}">`).join('');
   }, 200);
 }
-function pick(kind, id, name){
+function pick(kind, id, name, role){
   chosen = {kind, id}; showNew(false);
+  if(role) document.getElementById('ap-role').value = role;
   document.getElementById('ap-results').style.display = 'none';
   const c = document.getElementById('ap-chosen'); c.style.display = 'block'; c.textContent = 'Selected: ' + name;
 }

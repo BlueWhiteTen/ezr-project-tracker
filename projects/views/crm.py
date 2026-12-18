@@ -8,8 +8,8 @@ from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from ..models import (ContactRole, CrmOrganisation, CrmPerson, CustomerContact, CustomerProfile,
-                      Project, ProjectPerson)
+from ..models import (ContactRole, CrmNote, CrmOrganisation, CrmPerson, CustomerContact, CustomerProfile,
+                      Project, ProjectPerson, Reminder)
 
 
 def superuser_only(view):
@@ -59,7 +59,7 @@ def crm_search(request):
         for p in (CrmPerson.objects.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q))
                   .select_related('organisation').annotate(n=Count('project_links', distinct=True))[:8]):
             people.append({'id': p.pk, 'name': p.name, 'org': p.organisation.name if p.organisation else '',
-                           'job': p.job_title, 'n': p.n})
+                           'job': p.job_title, 'n': p.n, 'role': p.usual_role_id or ''})
         linked = CrmPerson.objects.exclude(customer_contact=None).values_list('customer_contact_id', flat=True)
         for c in (CustomerContact.objects.filter(Q(name__icontains=q) | Q(customer__name__icontains=q))
                   .exclude(pk__in=linked).select_related('customer')[:6]):
@@ -112,6 +112,9 @@ def project_people_add(request, pk):
                                                         defaults={'note': _clean(request, 'note', 300), 'added_by': request.user})
     if not created:
         return JsonResponse({'ok': False, 'error': 'They are already on this project with that role'}, status=400)
+    if role and not person.usual_role_id:          # first role given becomes their usual role (future projects only)
+        person.usual_role = role
+        person.save(update_fields=['usual_role'])
     return JsonResponse({'ok': True})
 
 
@@ -142,13 +145,13 @@ def crm_contacts(request):
         ctx['type_sel'] = request.GET.get('type', '')
         ctx['companies'] = qs.order_by('name' if sort == 'name' else '-n_projects', 'name')
     else:
-        qs = CrmPerson.objects.select_related('organisation').annotate(
+        qs = CrmPerson.objects.select_related('organisation', 'usual_role').annotate(
             n_projects=Count('project_links__project', distinct=True),
             n_customers=Count('project_links__project__customer', distinct=True))
         if q:
             qs = qs.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q) | Q(job_title__icontains=q))
         if role.isdigit():
-            qs = qs.filter(project_links__role_id=role)
+            qs = qs.filter(Q(usual_role_id=role) | Q(project_links__role_id=role))
         people = list(qs.distinct().order_by('name' if sort == 'name' else '-n_projects', 'name'))
         names = {}
         for l in ProjectPerson.objects.filter(person__in=people).select_related('role'):
@@ -173,6 +176,11 @@ def crm_person(request, pk):
         if request.POST.get('action') == 'delete':
             person.delete()
             return redirect('crm_contacts')
+        if request.POST.get('action') == 'usual_role':      # future projects only; past project roles are not touched
+            rid = request.POST.get('role') or ''
+            person.usual_role = ContactRole.objects.filter(pk=rid).first() if rid.isdigit() else None
+            person.save(update_fields=['usual_role'])
+            return JsonResponse({'ok': True})
         person.name = _clean(request, 'name', 200) or person.name
         person.job_title = _clean(request, 'job_title', 100)
         person.phone = _clean(request, 'phone', 40)
@@ -185,6 +193,7 @@ def crm_person(request, pk):
     links = list(person.project_links.select_related('project', 'role').order_by('-project__created_at'))
     ctx = _ctx_base()
     ctx.update({'person': person, 'links': links, 'orgs': CrmOrganisation.objects.all(),
+                'notes': person.history.select_related('created_by', 'reminder'), 'note_target': 'person', 'note_pk': person.pk,
                 'n_projects': len({l.project_id for l in links}),
                 'n_customers': len({l.project.customer for l in links if l.project.customer})})
     return render(request, 'projects/crm_person.html', ctx)
@@ -222,6 +231,7 @@ def crm_company(request, pk):
     top = sorted(customers.items(), key=lambda kv: -kv[1])
     ctx = _ctx_base()
     ctx.update({'org': org, 'people': people, 'projects': projects, 'top_customers': top,
+                'notes': org.history.select_related('created_by', 'reminder'), 'note_target': 'company', 'note_pk': org.pk,
                 'top_max': top[0][1] if top else 1})
     return render(request, 'projects/crm_company.html', ctx)
 
@@ -285,3 +295,46 @@ def people_on_customer_projects(customer, projects):
         d['projects'].add(l.project_id)
     rows = [{'person': d['person'], 'roles': sorted(d['roles']), 'n': len(d['projects'])} for d in out.values()]
     return sorted(rows, key=lambda r: (-r['n'], r['person'].name))
+
+
+# ── Notes / call log with optional follow-up reminder ───────────────────────────
+
+@superuser_only
+@require_POST
+def crm_note_add(request, kind, pk):
+    import datetime
+    from django.utils import timezone
+    target = get_object_or_404(CrmPerson if kind == 'person' else CrmOrganisation, pk=pk)
+    text = (request.POST.get('text') or '').strip()
+    if not text:
+        return JsonResponse({'ok': False, 'error': 'Write something first'}, status=400)
+    nkind = request.POST.get('kind') if request.POST.get('kind') in dict(CrmNote.KINDS) else 'note'
+    follow = None
+    raw = (request.POST.get('follow_up') or '').strip()
+    if raw:
+        try:
+            follow = datetime.date.fromisoformat(raw)
+        except ValueError:
+            return JsonResponse({'ok': False, 'error': 'That follow-up date is not valid'}, status=400)
+    note = CrmNote(kind=nkind, text=text, follow_up=follow, created_by=request.user)
+    if kind == 'person':
+        note.person = target
+    else:
+        note.organisation = target
+    if follow:
+        when = timezone.make_aware(datetime.datetime.combine(follow, datetime.time(8, 0)))
+        url = f'/crm/{"person" if kind == "person" else "company"}/{target.pk}/'
+        note.reminder = Reminder.objects.create(notify_user=request.user, created_by=request.user, remind_at=when, url=url,
+                                                message=f'Follow up with {target.name}: {text[:150]}')
+    note.save()
+    return JsonResponse({'ok': True})
+
+
+@superuser_only
+@require_POST
+def crm_note_delete(request, pk):
+    note = get_object_or_404(CrmNote, pk=pk)
+    if note.reminder and not note.reminder.sent:
+        note.reminder.delete()
+    note.delete()
+    return JsonResponse({'ok': True})

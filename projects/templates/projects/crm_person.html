@@ -6,6 +6,10 @@
 <div class="crm-person" style="margin-bottom:.8rem;"><span class="crm-av" style="width:54px;height:54px;font-size:1.1rem;">{{ person.name|slice:":1"|upper }}</span>
   <div><h1 style="margin:0;font-size:1.5rem;">{{ person.name }}</h1>
   <div style="color:var(--mut);font-size:.88rem;">{{ person.job_title }}{% if person.organisation %} at <a class="crm-l" href="{% url 'crm_company' person.organisation.pk %}">{{ person.organisation.name }}</a>{% endif %}{% if person.phone %} · {{ person.phone }}{% endif %}{% if person.email %} · {{ person.email }}{% endif %}</div></div></div>
+<div class="crm-row" style="margin-bottom:.8rem;"><label style="font-weight:600;">Usual role:</label>
+  <select class="crm-in" id="usual-role" onchange="saveUsualRole(this)"><option value="">(none)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if person.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+  <span id="usual-saved" style="font-size:.78rem;color:var(--grn);"></span>
+  <span style="font-size:.76rem;color:var(--mut);">Pre-filled when you add them to a new project. Roles on past projects stay as they were.</span></div>
 <div class="crm-kpis">
   <div class="crm-kpi"><b>{{ n_projects }}</b><span>project{{ n_projects|pluralize }}</span></div>
   <div class="crm-kpi"><b>{{ n_customers }}</b><span>different customer{{ n_customers|pluralize }}</span></div>
@@ -32,4 +36,15 @@
     <form method="post" onsubmit="return confirm('Delete this person from Contacts? They are removed from every project.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete person</button></form>
   </div>
 </div>
+{% include "projects/_crm_notes.html" %}
+{% endblock %}
+{% block extra_js %}
+<script>
+async function saveUsualRole(sel){
+  const fd = new FormData(); fd.append('action', 'usual_role'); fd.append('role', sel.value);
+  const r = await fetch(location.href, {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}, body:fd});
+  const d = await r.json().catch(() => ({ok:false}));
+  const m = document.getElementById('usual-saved'); m.textContent = d.ok ? 'Saved ✓' : 'Could not save'; setTimeout(() => m.textContent = '', 2000);
+}
+</script>
 {% endblock %}

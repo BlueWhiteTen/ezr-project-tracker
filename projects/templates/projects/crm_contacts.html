@@ -13,6 +13,7 @@
   <select class="crm-in" name="role" onchange="this.form.submit()"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}"{% if role_sel == r.pk|stringformat:"s" %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
   {% endif %}
   <select class="crm-in" name="sort" onchange="this.form.submit()"><option value="projects"{% if sort == 'projects' %} selected{% endif %}>Sort: most projects</option><option value="name"{% if sort == 'name' %} selected{% endif %}>Sort: name</option></select>
+  <a class="btn btn-ghost btn-sm" href="?view={{ view }}">✕ Clear filters</a>
   <a class="btn btn-ghost btn-sm" href="?view=people">People ({{ n_people }})</a>
   <a class="btn btn-ghost btn-sm" href="?view=companies">Companies ({{ n_orgs }})</a>
   <a class="btn btn-ghost btn-sm" href="{% url 'crm_roles' %}">⚙ Roles</a>
@@ -31,7 +32,7 @@
     {% for p in people %}
     <tr><td><div class="crm-person"><span class="crm-av">{{ p.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' p.pk %}">{{ p.name }}</a><small>{{ p.job_title }}</small></div></div></td>
       <td>{% if p.organisation %}<a class="crm-l" href="{% url 'crm_company' p.organisation.pk %}">{{ p.organisation.name }}</a>{% endif %}</td>
-      <td>{% for r in p.role_names %}<span class="crm-role">{{ r }}</span>{% endfor %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
+      <td>{% if p.usual_role %}<span class="crm-role" style="background:var(--acc-bg);color:var(--acc);">{{ p.usual_role.name }}</span>{% endif %}{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role">{{ r }}</span>{% endif %}{% endfor %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
     {% empty %}<tr><td colspan="5" style="color:var(--mut);">Nobody yet. Open a project and use its 👥 People tab to add the first person.</td></tr>{% endfor %}
   </table>
 {% endif %}
