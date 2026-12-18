@@ -80,7 +80,7 @@
 <div class="folder-grid">
   {% for f in folders %}
   <div class="folder-item">
-  <button type="button" class="folder-tagbtn" onclick="openTagModal({url: '/photo-library/{{ f.project.pk }}/bulk/', action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ f.count }} photo{{ f.count|pluralize }} in “{{ f.project.project_name|escapejs }}”. Choose what to do, then tick the tags.'}, null)">🏷 Categorise folder</button>
+  <button type="button" class="folder-tagbtn" onclick="openTagModal({url: '/photo-library/{{ f.project.pk }}/bulk/', action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ f.count }} photo{{ f.count|pluralize }} in “{{ f.project.project_name|escapejs }}”. Tick the tags to set.'}, '{{ f.common_ids }}')">🏷 Categorise folder</button>
   <a href="{% url 'photo_library_project' f.project.pk %}" class="folder-card">
     <div class="folder-cover">
       <img src="{% url 'report_photo_thumb' f.cover.pk %}?s=500" loading="lazy" alt="{{ f.project.project_name }}">

@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from django.db.models import Count
 from ..models import BulkPhoto, PhotoCategory, PhotoGroup, ReportPhoto
 from .utils import check_upload
 
@@ -77,8 +78,36 @@ def tag_lines(photos):
     return photos
 
 
-def apply_categories(photos, mode, ids):
-    """mode: add | remove | replace. photos: iterable of ReportPhoto/BulkPhoto."""
+def common_tag_ids(photo_qs):
+    """Tag ids that EVERY photo in the queryset has."""
+    pks = list(photo_qs.values_list('pk', flat=True))
+    if not pks:
+        return []
+    through = photo_qs.model.categories.through
+    fk = [f.name for f in through._meta.fields if f.is_relation and f.related_model is photo_qs.model][0]
+    rows = through.objects.filter(**{f'{fk}__in': pks}).values('photocategory_id').annotate(n=Count('id')).filter(n=len(pks))
+    return sorted(r['photocategory_id'] for r in rows)
+
+
+def apply_sync(photos, ticked, initial):
+    """Checklist semantics: add what is ticked; remove what was pre-ticked (shared by all) and is now unticked."""
+    add = list(PhotoCategory.objects.filter(pk__in=ticked))
+    drop = list(PhotoCategory.objects.filter(pk__in=set(initial) - set(ticked)))
+    n = 0
+    with transaction.atomic():
+        for p in photos:
+            if add:
+                p.categories.add(*add)
+            if drop:
+                p.categories.remove(*drop)
+            n += 1
+    return n
+
+
+def apply_categories(photos, mode, ids, initial=None):
+    """mode: add | remove | replace | sync. photos: iterable of ReportPhoto/BulkPhoto."""
+    if mode == 'sync':
+        return apply_sync(photos, ids, initial or [])
     cats = list(PhotoCategory.objects.filter(pk__in=ids))
     if mode in ('add', 'remove') and not cats:
         return 0
@@ -258,9 +287,9 @@ def bulk_photos_action(request):
         return JsonResponse({'ok': True, 'count': n})
     if action == 'categorise':
         mode = request.POST.get('mode', 'add')
-        if mode not in ('add', 'remove', 'replace'):
+        if mode not in ('add', 'remove', 'replace', 'sync'):
             return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
-        n = apply_categories(qs, mode, parse_ids(request.POST.getlist('cats')))
+        n = apply_categories(qs, mode, parse_ids(request.POST.getlist('cats')), parse_ids(request.POST.getlist('initial')))
         return JsonResponse({'ok': True, 'count': n})
     return JsonResponse({'ok': False, 'error': 'Unknown action'}, status=400)
 

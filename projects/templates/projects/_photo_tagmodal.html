@@ -14,14 +14,6 @@
   <div class="tm-box">
     <h3 style="margin:0 0 .2rem;font-size:1.1rem;" id="tm-title">Categorise photos</h3>
     <div style="font-size:.8rem;color:var(--mut);" id="tm-sub"></div>
-    <div class="tm-sec" id="tm-modes">
-      <b>What to do</b>
-      <div class="tm-chips">
-        <label class="on"><input type="radio" name="tm-mode" value="add" checked> Add these tags</label>
-        <label><input type="radio" name="tm-mode" value="replace"> Replace all tags with these</label>
-        <label><input type="radio" name="tm-mode" value="remove"> Remove these tags</label>
-      </div>
-    </div>
     <div class="tm-sec"><b>Type</b><div class="tm-chips" id="tm-types"></div></div>
     <div id="tm-subs"></div>
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;">
@@ -35,28 +27,21 @@
 // ── Categorise (single photo or the selected photos) ─────────────────────────
 const TAGS = JSON.parse(document.getElementById('tag-data-modal').textContent);
 const TM_CSRF = '{{ csrf_token }}';
-let tmTarget = null, tmChosen = new Set(), tmSingle = false;
+let tmTarget = null, tmChosen = new Set(), tmSingle = false, tmInitial = [];
 // target: {url, action:'categorise'|'categorise_all', ids:[...], title, note}
 function openTagModal(target, currentCsv){
   if(target.action !== 'categorise_all' && !(target.ids || []).length) return;
   tmTarget = target;
-  tmSingle = currentCsv !== null && currentCsv !== undefined;
+  tmSingle = (target.ids || []).length === 1;
+  tmInitial = (currentCsv || '').split(',').filter(Boolean).map(Number);
   tmChosen = new Set((currentCsv || '').split(',').filter(Boolean).map(Number));
   const n = (target.ids || []).length;
   document.getElementById('tm-title').textContent = target.title || (tmSingle ? 'Categorise this photo' : `Categorise ${n} photo${n>1?'s':''}`);
-  document.getElementById('tm-sub').textContent = target.note || (tmSingle ? 'Tick everything that applies. Saving replaces this photo\'s tags.' : 'Choose what to do, then tick the tags.');
-  document.getElementById('tm-modes').style.display = tmSingle ? 'none' : '';
-  if(tmSingle) document.querySelector('input[name="tm-mode"][value="replace"]').checked = true;
-  else document.querySelector('input[name="tm-mode"][value="add"]').checked = true;
-  syncModeChips();
+  document.getElementById('tm-sub').textContent = target.note || (tmSingle ? 'Tick everything that applies to this photo.' : 'Tags all of them share are already ticked. Tick to add a tag, untick to remove it.');
   renderTagModal();
   document.getElementById('tm-back').style.display = 'flex';
 }
 function closeTagModal(){ document.getElementById('tm-back').style.display = 'none'; }
-function syncModeChips(){
-  document.querySelectorAll('#tm-modes label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
-}
-document.querySelectorAll('input[name="tm-mode"]').forEach(r => r.addEventListener('change', syncModeChips));
 function chip(id, name, checked, onchange){
   const l = document.createElement('label'); if(checked) l.className = 'on';
   const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked;
@@ -86,12 +71,12 @@ async function applyTags(){
   const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
   const visibleOpts = TAGS.options.filter(o => tmChosen.has(o.id) && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t)))).map(o => o.id);
   const cats = chosenTypes.concat(visibleOpts);
-  const mode = document.querySelector('input[name="tm-mode"]:checked').value;
-  if(!cats.length && mode !== 'replace'){ alert('Tick at least one tag first.'); return; }
-  if(!cats.length && mode === 'replace' && !confirm('No tags ticked - this will clear all tags from the photo(s). Continue?')) return;
+  const changed = cats.some(c => !tmInitial.includes(c)) || tmInitial.some(c => !cats.includes(c));
+  if(!changed){ closeTagModal(); return; }
   const btn = document.getElementById('tm-apply'); btn.disabled = true;
   const fd = new FormData();
-  fd.append('action', 'categorise'); fd.append('mode', mode);
+  fd.append('action', 'categorise'); fd.append('mode', 'sync');
+  tmInitial.forEach(i => fd.append('initial', i));
   fd.set('action', tmTarget.action || 'categorise');
   (tmTarget.ids || []).forEach(i => fd.append('ids', i));
   cats.forEach(c => fd.append('cats', c));

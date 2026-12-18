@@ -27,7 +27,7 @@
   {% if total_all %}<button type="button" class="btn btn-ghost btn-sm" onclick="showParts()">⬇ Download all</button>{% endif %}
   {% else %}
   <a href="{% url 'project_edit' project.pk %}" class="btn btn-ghost btn-sm">Open Project</a>
-  {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in this folder. Choose what to do, then tick the tags.'}, null)">🏷 Categorise folder</button>{% endif %}
+  {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in this folder. Tick the tags to set.'}, '{{ folder_tag_ids }}')">🏷 Categorise folder</button>{% endif %}
   {% if photos %}
   <a href="{% url 'photo_library_project_zip' project.pk %}" class="btn btn-ghost btn-sm">⬇ Download all (zip)</a>
   {% endif %}
@@ -67,7 +67,7 @@
 <div class="bulk-bar" id="bulk-bar">
   <span class="bulk-count" id="bulk-count">0 selected</span>
   <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(true)">Select all</button>
-  <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise', ids: selectedIds()}, null)">🏷 Categorise</button>
+  <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise', ids: selectedIds()}, sharedTagsOf(selectedIds()))">🏷 Categorise</button>
   <button type="button" class="btn btn-ghost btn-sm" onclick="bulkDownload()">⬇ Download selected</button>
   {% if not is_bulk %}<button type="button" class="btn btn-ghost btn-sm" onclick="bulkCaption()">✎ Set caption</button>{% endif %}
   <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="bulkDelete()">🗑 Delete</button>
@@ -123,6 +123,15 @@ const IS_BULK = {% if is_bulk %}true{% else %}false{% endif %};
 
 // ── Selection ───────────────────────────────────────────────────────────────
 function checks(){ return Array.from(document.querySelectorAll('.gal-check')); }
+function sharedTagsOf(ids){
+  let common = null;
+  ids.forEach(id => {
+    const card = document.querySelector('.gal-card[data-pk="'+id+'"]');
+    const t = new Set(((card && card.querySelector('.gal-tags').dataset.tags) || '').split(',').filter(Boolean));
+    common = common === null ? t : new Set([...common].filter(x => t.has(x)));
+  });
+  return Array.from(common || []).join(',');
+}
 function selectedIds(){ return checks().filter(c=>c.checked).map(c=>c.value); }
 function onSelect(cb){
   cb.closest('.gal-card').classList.toggle('sel', cb.checked);

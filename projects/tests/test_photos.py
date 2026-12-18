@@ -212,6 +212,29 @@ class FolderAndGroupTests(PhotoBase):
         for p in (self.p1, self.p2):
             self.assertEqual(list(p.categories.all()), [tl])
 
+    def test_checklist_sync_adds_ticked_and_removes_unticked_shared(self):
+        from projects.views.photo_tags import common_tag_ids
+        tl, chip, blue = cat('type', 'Trimline'), cat('decking', 'Chipboard'), cat('colour', 'Blue')
+        self.p1.categories.add(tl, chip, blue); self.p2.categories.add(tl, chip)
+        url = f'/photo-library/{self.project.pk}/bulk/'
+        shared = common_tag_ids(self.report.photos.all())
+        self.assertEqual(set(shared), {tl.pk, chip.pk})
+        # untick Chipboard, tick Longspan: Chipboard goes from both, Blue (only p1) stays, Longspan added
+        ls = cat('type', 'Longspan')
+        r = self.client.post(url, {'action': 'categorise_all', 'mode': 'sync', 'cats': [tl.pk, ls.pk], 'initial': shared})
+        self.assertTrue(r.json()['ok'])
+        self.assertEqual(set(self.p1.categories.all()), {tl, ls, blue})
+        self.assertEqual(set(self.p2.categories.all()), {tl, ls})
+        # nothing ticked-and-unticked changes nothing else; selected photos use the same rule
+        r = self.client.post(url, {'action': 'categorise', 'mode': 'sync', 'ids': [self.p1.pk], 'cats': [tl.pk], 'initial': [tl.pk, ls.pk, blue.pk]})
+        self.assertEqual(set(self.p1.categories.all()), {tl})
+        self.assertEqual(set(self.p2.categories.all()), {tl, ls})
+
+    def test_popup_has_no_what_to_do_section(self):
+        r = self.client.get(f'/photo-library/{self.project.pk}/')
+        self.assertNotContains(r, 'What to do')
+        self.assertNotContains(r, 'tm-mode')
+
     def test_folder_only_touches_its_own_project(self):
         other = Project.objects.create(customer='Elsewhere')
         rep = InstallationReport.objects.create(project=other)

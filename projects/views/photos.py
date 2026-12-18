@@ -16,7 +16,7 @@ from ..models import Project, ProjectLog, Customer, Comment, Message, Notificati
 from ..forms import RegisterForm, ProjectForm
 from .utils import check_upload
 from ..models import BulkPhoto
-from .photo_tags import tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
+from .photo_tags import common_tag_ids, tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -366,6 +366,7 @@ def photo_library(request):
             'count': len(photos),
             'updated_at': latest_upload,
             'tag_text': ' · '.join(c.name for c in common_cats),
+            'common_ids': ','.join(str(c.pk) for c in common_cats),
         })
     folders.sort(key=lambda f: _natural_key(f['project'].project_name))
     ctx['folders'] = folders
@@ -395,6 +396,7 @@ def photo_library_project(request, pk):
         'is_bulk': False, 'page_title': project.project_name,
         'bulk_url': f'/photo-library/{project.pk}/bulk/',
         'total': len(photos), 'total_all': report.photos.count(),
+        'folder_tag_ids': ','.join(str(i) for i in common_tag_ids(report.photos.all())),
     })
 
 
@@ -462,9 +464,9 @@ def photo_library_bulk(request, pk):
     if action == 'categorise_all':
         # every photo in this project's folder gets the chosen tags
         mode = request.POST.get('mode', 'add')
-        if mode not in ('add', 'remove', 'replace'):
+        if mode not in ('add', 'remove', 'replace', 'sync'):
             return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
-        n = apply_categories(report.photos.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')))
+        n = apply_categories(report.photos.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')), parse_ids(request.POST.getlist('initial')))
         return JsonResponse({'ok': True, 'count': n})
     try:
         ids = [int(i) for i in request.POST.getlist('ids')]
@@ -483,9 +485,9 @@ def photo_library_bulk(request, pk):
         return JsonResponse({'ok': True, 'count': n, 'caption': caption})
     if action == 'categorise':
         mode = request.POST.get('mode', 'add')
-        if mode not in ('add', 'remove', 'replace'):
+        if mode not in ('add', 'remove', 'replace', 'sync'):
             return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
-        n = apply_categories(qs.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')))
+        n = apply_categories(qs.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')), parse_ids(request.POST.getlist('initial')))
         return JsonResponse({'ok': True, 'count': n})
     if action == 'delete':
         n = 0
