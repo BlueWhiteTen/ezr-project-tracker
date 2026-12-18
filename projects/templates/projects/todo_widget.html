@@ -248,15 +248,23 @@ function editTodo(pk){
 }
 
 async function toggleTodo(pk, checkbox){
-  const r = await fetch(`/todo/${pk}/toggle/`, {method:'POST', headers:{'X-CSRFToken':CSRF}});
-  const d = await r.json();
-  if(d.ok){
-    const row = document.getElementById(`todo-row-${pk}`);
-    const span = row.querySelector('.todo-text');
-    span.style.textDecoration = d.is_done ? 'line-through' : 'none';
-    span.style.color = d.is_done ? 'var(--mut2)' : '';
-    applyMeta(row, d);
+  const want = checkbox.checked;          // say exactly what we want, not "flip it"
+  let d = null;
+  try{
+    const r = await fetch(`/todo/${pk}/toggle/`, {method:'POST', headers:{'X-CSRFToken':CSRF, 'Content-Type':'application/json'}, body: JSON.stringify({is_done: want})});
+    d = await r.json();
+  }catch(e){ d = null; }
+  if(!d || d.ok === false || typeof d.is_done !== 'boolean'){
+    checkbox.checked = !want;             // the save failed: put the tick back
+    alert('That did not save. Please try again.');
+    return;
   }
+  const row = document.getElementById(`todo-row-${pk}`);
+  checkbox.checked = d.is_done;
+  const span = row.querySelector('.todo-text');
+  span.style.textDecoration = d.is_done ? 'line-through' : 'none';
+  span.style.color = d.is_done ? 'var(--mut2)' : '';
+  applyMeta(row, d);
 }
 
 async function deleteTodo(pk){

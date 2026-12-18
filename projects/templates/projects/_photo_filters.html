@@ -1,0 +1,50 @@
+{# Category filter bar. Needs tag_data and sel in the context. Submits as a normal GET so the page reloads filtered. #}
+{{ tag_data|json_script:"tag-data" }}
+{{ sel|json_script:"tag-sel" }}
+<form method="get" id="pf-form" class="pf-bar">
+  {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+  <span class="pf-label">Filter photos:</span>
+  <span id="pf-selects" style="display:contents;"></span>
+  <a href="?{% if query %}q={{ query|urlencode }}{% endif %}" class="btn btn-ghost btn-sm" id="pf-clear" style="display:none;">Clear filters</a>
+</form>
+<style>
+.pf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);padding:.6rem .8rem;margin-bottom:1.1rem;box-shadow:var(--shadow);}
+.pf-label{font-size:.82rem;font-weight:600;color:var(--mut);margin-right:.2rem;}
+.pf-bar select{border:1px solid var(--bdr);border-radius:var(--rad);padding:.4rem .6rem;font-family:inherit;font-size:.85rem;background:var(--surf);color:var(--txt);max-width:190px;}
+.pf-bar select.on{border-color:var(--acc);background:var(--acc-bg);font-weight:600;}
+</style>
+<script>
+(function(){
+  var DATA = JSON.parse(document.getElementById('tag-data').textContent);
+  var SEL = JSON.parse(document.getElementById('tag-sel').textContent);
+  var box = document.getElementById('pf-selects');
+  var form = document.getElementById('pf-form');
+  function opt(v, t, selected){ var o = document.createElement('option'); o.value = v; o.textContent = t; if(selected) o.selected = true; return o; }
+  function make(key, label, options, current){
+    var s = document.createElement('select'); s.name = key; s.id = 'pf-' + key; s.title = label;
+    s.appendChild(opt('', 'All ' + label.toLowerCase(), !current));
+    options.forEach(function(o){ s.appendChild(opt(o.id, o.name, String(o.id) === String(current))); });
+    if(current) s.className = 'on';
+    s.addEventListener('change', function(){
+      if(key === 'type'){ // a different type: drop sub-choices that do not belong to it
+        DATA.dims.forEach(function(d){ var x = document.getElementById('pf-' + d.key); if(x) x.value = ''; });
+      }
+      form.submit();
+    });
+    return s;
+  }
+  var typeSel = SEL.type || '';
+  box.appendChild(make('type', 'Types', DATA.types, typeSel));
+  DATA.dims.forEach(function(d){
+    var opts = DATA.options.filter(function(o){
+      if(o.dim !== d.key) return false;
+      if(!typeSel) return true;
+      return o.types.length === 0 || o.types.indexOf(Number(typeSel)) >= 0;
+    });
+    // when no type is chosen, the same name can exist once; show each name once
+    var seen = {}; opts = opts.filter(function(o){ if(seen[o.name]) return false; seen[o.name] = 1; return true; });
+    box.appendChild(make(d.key, d.label, opts, SEL[d.key] || ''));
+  });
+  if(Object.keys(SEL).length) document.getElementById('pf-clear').style.display = '';
+})();
+</script>

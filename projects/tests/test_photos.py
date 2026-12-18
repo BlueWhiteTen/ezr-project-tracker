@@ -1,0 +1,196 @@
+"""Photo categories, filters, the Bulk Photos folder and the to-do tick fix."""
+import io
+import zipfile
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+
+from projects.models import (BulkPhoto, InstallationReport, PhotoCategory, Project, ReportPhoto, TodoItem)
+
+
+def jpeg_bytes():
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new('RGB', (40, 30), (200, 50, 50)).save(b, 'JPEG')
+    return b.getvalue()
+
+
+def cat(dim, name):
+    return PhotoCategory.objects.get(dimension=dim, name=name)
+
+
+class PhotoBase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('p1', password='x', is_superuser=True, is_staff=True)
+        self.client.login(username='p1', password='x')
+        self.project = Project.objects.create(customer='Photo Co', project_name='Photo Job')
+        self.report = InstallationReport.objects.create(project=self.project)
+        self.p1 = ReportPhoto.objects.create(report=self.report, file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='a.jpg')
+        self.p2 = ReportPhoto.objects.create(report=self.report, file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='b.jpg')
+
+
+class SeedTests(PhotoBase):
+    def test_lists_match_the_spreadsheet(self):
+        self.assertEqual(sorted(PhotoCategory.objects.filter(dimension='type').values_list('name', flat=True)),
+                         ['Longspan', 'Other', 'Pallet racking', 'Trimline'])
+        tl, ls, pr = cat('type', 'Trimline'), cat('type', 'Longspan'), cat('type', 'Pallet racking')
+        self.assertEqual(set(cat('colour', 'Galvanised').types.all()), {ls})
+        self.assertEqual(set(cat('colour', 'White').types.all()), {tl})
+        self.assertIn(pr, cat('decking', 'Timber decks').types.all())
+        self.assertNotIn(pr, cat('decking', 'Mesh decks').types.all())
+        self.assertIn(tl, cat('application', 'Pigeon holes').types.all())
+        self.assertNotIn(ls, cat('application', 'Pigeon holes').types.all())
+        self.assertEqual(set(cat('operation', 'Other').types.all()), {cat('type', 'Other')})
+
+
+class CategoriseAndFilterTests(PhotoBase):
+    def post_bulk(self, **data):
+        return self.client.post(f'/photo-library/{self.project.pk}/bulk/', data)
+
+    def test_add_replace_remove(self):
+        tl, chip, mesh = cat('type', 'Trimline'), cat('decking', 'Chipboard'), cat('decking', 'Mesh decks')
+        r = self.post_bulk(action='categorise', mode='add', ids=[self.p1.pk, self.p2.pk], cats=[tl.pk, chip.pk, mesh.pk])
+        self.assertTrue(r.json()['ok'])
+        self.assertEqual(self.p1.categories.count(), 3)            # several choices in one filter
+        self.post_bulk(action='categorise', mode='remove', ids=[self.p1.pk], cats=[mesh.pk])
+        self.assertEqual(set(self.p1.categories.all()), {tl, chip})
+        self.post_bulk(action='categorise', mode='replace', ids=[self.p1.pk], cats=[cat('type', 'Longspan').pk])
+        self.assertEqual([c.name for c in self.p1.categories.all()], ['Longspan'])
+        self.assertEqual(self.p2.categories.count(), 3)            # the other photo is untouched
+
+    def test_cannot_touch_photos_of_another_project(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        foreign = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.post_bulk(action='categorise', mode='add', ids=[foreign.pk], cats=[cat('type', 'Trimline').pk])
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(foreign.categories.count(), 0)
+
+    def test_project_page_filters(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        self.p1.categories.add(tl, chip); self.p2.categories.add(tl)
+        url = f'/photo-library/{self.project.pk}/'
+        self.assertEqual(len(self.client.get(url + f'?type={tl.pk}').context['photos']), 2)
+        self.assertEqual([p.pk for p in self.client.get(url + f'?type={tl.pk}&decking={chip.pk}').context['photos']], [self.p1.pk])
+        self.assertEqual(len(self.client.get(url + f'?type={cat("type", "Longspan").pk}').context['photos']), 0)
+        self.assertEqual(len(self.client.get(url).context['photos']), 2)
+
+    def test_main_library_filter_shows_matches_across_projects_and_bulk(self):
+        tl = cat('type', 'Trimline')
+        self.p1.categories.add(tl)
+        b = BulkPhoto.objects.create(file_data=jpeg_bytes(), file_mime='image/jpeg', file_original_name='x.jpg', folder='Site A', file_size=10)
+        b.categories.add(tl)
+        r = self.client.get(f'/photo-library/?type={tl.pk}')
+        self.assertEqual(r.status_code, 200)
+        labels = sorted(x['label'] for x in r.context['results'])
+        self.assertEqual(labels, ['Bulk Photos', self.project.project_name])
+        self.assertNotIn('results', self.client.get('/photo-library/').context)   # no filter = the folder view
+
+    def test_junk_filter_values_are_ignored(self):
+        self.assertEqual(self.client.get('/photo-library/?type=abc&colour=99999').status_code, 200)
+
+
+class BulkPhotoTests(PhotoBase):
+    def upload(self, name='one.jpg', data=None, folder='Job 1/Front', ctype='image/jpeg'):
+        f = SimpleUploadedFile(name, data if data is not None else jpeg_bytes(), content_type=ctype)
+        return self.client.post('/bulk-photos/upload/', {'photo': f, 'folder': folder})
+
+    def test_upload_skip_duplicate_and_block(self):
+        self.assertTrue(self.upload().json()['ok'])
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+        self.assertEqual(BulkPhoto.objects.get().folder, 'Job 1/Front')
+        self.assertTrue(self.upload().json().get('duplicate'))     # a resumed upload does not double up
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+        r = self.upload('notes.docx', b'abc', ctype='application/octet-stream').json()
+        self.assertTrue(r.get('skipped')); self.assertEqual(BulkPhoto.objects.count(), 1)
+        r = self.upload('run.exe', b'abc').json()
+        self.assertFalse(r['ok'])
+
+    def test_too_big_is_refused(self):
+        r = self.upload('big.jpg', b'0' * (26 * 1024 * 1024)).json()
+        self.assertFalse(r['ok']); self.assertIn('too large', r['error'])
+
+    def test_page_thumb_file(self):
+        self.upload()
+        pk = BulkPhoto.objects.get().pk
+        self.assertEqual(self.client.get('/bulk-photos/').status_code, 200)
+        self.assertEqual(self.client.get(f'/bulk-photo/{pk}/thumb/').status_code, 200)
+        self.assertEqual(self.client.get(f'/bulk-photo/{pk}/file/')['Content-Type'], 'image/jpeg')
+
+    def test_download_all_in_parts_keeps_folders(self):
+        from projects.views import photo_tags
+        for i in range(3):
+            self.upload(f'p{i}.jpg', folder='Job 1/Front')
+        self.upload('p0.jpg', jpeg_bytes() + b'\0', folder='Job 2')
+        old = photo_tags.ZIP_PART_BYTES
+        try:
+            photo_tags.ZIP_PART_BYTES = 1                          # force one photo per part
+            parts = self.client.get('/bulk-photos/parts/').json()['parts']
+            self.assertEqual(len(parts), 4)
+            names = []
+            for n in range(1, 5):
+                r = self.client.get(f'/bulk-photos/zip/?part={n}')
+                self.assertEqual(r.status_code, 200)
+                names += zipfile.ZipFile(io.BytesIO(b''.join(r.streaming_content))).namelist()
+        finally:
+            photo_tags.ZIP_PART_BYTES = old
+        self.assertEqual(sorted(names), ['Job 1/Front/p0.jpg', 'Job 1/Front/p1.jpg', 'Job 1/Front/p2.jpg', 'Job 2/p0.jpg'])
+        self.assertEqual(self.client.get('/bulk-photos/zip/?part=99').status_code, 404)
+
+    def test_actions(self):
+        self.upload('a.jpg'); self.upload('b.jpg', jpeg_bytes() + b'\0')
+        ids = list(BulkPhoto.objects.values_list('pk', flat=True))
+        tl = cat('type', 'Trimline')
+        self.client.post('/bulk-photos/action/', {'action': 'categorise', 'mode': 'add', 'ids': ids, 'cats': [tl.pk]})
+        self.assertEqual(tl.bulk_photos.count(), 2)
+        r = self.client.post('/bulk-photos/action/', {'action': 'download', 'ids': ids})
+        self.assertEqual(len(zipfile.ZipFile(io.BytesIO(b''.join(r.streaming_content))).namelist()), 2)
+        self.client.post('/bulk-photos/action/', {'action': 'delete', 'ids': ids[:1]})
+        self.assertEqual(BulkPhoto.objects.count(), 1)
+
+    def test_login_required(self):
+        self.client.logout()
+        for url in ('/bulk-photos/', '/bulk-photos/parts/', '/photo-library/categories/'):
+            self.assertEqual(self.client.get(url).status_code, 302, url)
+        self.assertEqual(self.client.post('/bulk-photos/upload/').status_code, 302)
+
+
+class SettingsTests(PhotoBase):
+    def save(self, **d):
+        return self.client.post('/photo-library/categories/save/', d)
+
+    def test_superuser_can_add_rename_delete(self):
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 200)
+        ls = cat('type', 'Longspan')
+        self.assertTrue(self.save(action='add', dimension='decking', name='Wire decks', types=[ls.pk]).json()['ok'])
+        c = cat('decking', 'Wire decks'); self.assertEqual(list(c.types.all()), [ls])
+        self.assertFalse(self.save(action='add', dimension='decking', name='wire decks').json()['ok'])   # duplicate
+        self.assertTrue(self.save(action='save', id=c.pk, name='Wire mesh', types=[]).json()['ok'])
+        c.refresh_from_db(); self.assertEqual(c.name, 'Wire mesh'); self.assertEqual(c.types.count(), 0)
+        self.p1.categories.add(c)
+        self.assertTrue(self.save(action='delete', id=c.pk).json()['ok'])
+        self.assertEqual(self.p1.categories.count(), 0)
+
+    def test_normal_user_cannot(self):
+        User.objects.create_user('plain', password='x')
+        self.client.login(username='plain', password='x')
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 302)
+        self.assertEqual(self.save(action='add', dimension='colour', name='Pink').status_code, 403)
+        self.assertFalse(PhotoCategory.objects.filter(name='Pink').exists())
+
+
+class TodoTickTests(PhotoBase):
+    def test_explicit_state_beats_a_stale_view(self):
+        t = TodoItem.objects.create(user=self.user, text='Do it')
+        import json
+        def tick(val):
+            return self.client.post(f'/todo/{t.pk}/toggle/', json.dumps({'is_done': val}), content_type='application/json').json()
+        self.assertTrue(tick(True)['is_done'])
+        t.refresh_from_db(); self.assertTrue(t.is_done)
+        # the page still thinks it is unticked and ticks again: stays ticked (old code would un-tick it)
+        self.assertTrue(tick(True)['is_done'])
+        t.refresh_from_db(); self.assertTrue(t.is_done)
+        self.assertFalse(tick(False)['is_done'])
+        # no value still flips, for any older page that is still open
+        self.assertTrue(self.client.post(f'/todo/{t.pk}/toggle/').json()['is_done'])

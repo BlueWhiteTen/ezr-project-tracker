@@ -98,6 +98,10 @@ from .photos import (
     survey_photos, survey_photo_file, survey_photo_delete,
     report_photo_thumb, survey_photo_thumb,
 )
+from .photo_tags import (
+    bulk_photos, bulk_photo_upload, bulk_photo_file, bulk_photo_thumb, bulk_photos_parts, bulk_photos_zip,
+    bulk_photos_action, photo_categories_settings, photo_categories_save,
+)
 from .stock import (
     project_documents, document_download, document_delete,
     stock_list, product_search_api, stock_activity, stock_price_history, stock_adjust, stock_import, stock_create, stock_print, stock_bulk_category,

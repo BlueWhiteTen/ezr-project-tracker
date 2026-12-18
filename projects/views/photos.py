@@ -15,6 +15,8 @@ import json
 from ..models import Project, ProjectLog, Customer, Comment, Message, Notification, TeamMessage, StaffProfile, LeaveRequest, InstallationReport, ReportPhoto, SatisfactionNote, CustomerProfile, ProjectDocument, Product, PickingList, PickingListItem, PickingTemplate, PickingTemplateItem, MaterialPrice, ProjectCost, ProjectCostLine, UprightAccessory, AccessoryOverride, Reminder, FittingCrew, Supplier, PurchaseOrder, PurchaseOrderLine, StockMovement, FittingNote, ProjectQuote, PriceListItem, QuotePhoto, QuoteAttachedPhoto, ProformaInvoice, DeliveryPhase, ProjectPresence, SurveyPhoto
 from ..forms import RegisterForm, ProjectForm
 from .utils import check_upload
+from ..models import BulkPhoto
+from .photo_tags import tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -178,6 +180,10 @@ def _thumbnail_response(data, mime, size):
     try:
         from PIL import Image, ImageOps
         img = Image.open(io.BytesIO(data))
+        try:
+            img.draft('RGB', (size * 2, size * 2))     # JPEGs: decode at reduced size (much faster)
+        except Exception:
+            pass
         img = ImageOps.exif_transpose(img)
         img.thumbnail((size, size))
         if img.mode not in ('RGB', 'L'):
@@ -299,8 +305,39 @@ def survey_photo_delete(request, pk):
 
 @login_required
 def photo_library(request):
-    """Library of installed-project photos, grouped into one 'folder' per project."""
+    """Library of installed-project photos, grouped into one 'folder' per project.
+    With any category filter chosen it shows the matching photos instead (from every project
+    and from the Bulk Photos folder)."""
     q = request.GET.get('q', '').strip()
+    sel = selected_filters(request.GET)
+    quote_photo_count = QuotePhoto.objects.count()
+    ctx = {'query': q, 'quote_photo_count': quote_photo_count, 'sel': sel, 'tag_data': tag_data(),
+           'bulk_count': BulkPhoto.objects.count()}
+
+    if sel:
+        LIMIT = 300
+        rp = ReportPhoto.objects.defer('file_data').select_related('report__project').prefetch_related('categories')
+        if q:
+            rp = rp.filter(
+                Q(report__project__project_name__icontains=q) | Q(report__project__customer__icontains=q) |
+                Q(report__project__location__icontains=q)
+            )
+        rp = filter_photos(rp, sel).order_by('-uploaded_at', '-pk')
+        bp = filter_photos(BulkPhoto.objects.defer('file_data').prefetch_related('categories'), sel).order_by('-uploaded_at', '-pk')
+        if q:
+            bp = bp.filter(Q(file_original_name__icontains=q) | Q(folder__icontains=q))
+        rp_total, bp_total = rp.count(), bp.count()
+        rows = []
+        for p in tag_lines(list(rp[:LIMIT])):
+            proj = p.report.project
+            rows.append({'photo': p, 'label': proj.project_name or proj.customer or f'Project {proj.pk}', 'sub': proj.customer or '',
+                         'link': f'/photo-library/{proj.pk}/'})
+        for p in tag_lines(list(bp[:LIMIT])):
+            rows.append({'photo': p, 'label': 'Bulk Photos', 'sub': p.folder, 'link': '/bulk-photos/'})
+        ctx.update({'results': rows, 'result_total': rp_total + bp_total, 'result_shown': len(rows),
+                    'limit': LIMIT})
+        return render(request, 'projects/photo_library.html', ctx)
+
     reports = (InstallationReport.objects
                .filter(photos__isnull=False)
                .select_related('project')
@@ -325,10 +362,8 @@ def photo_library(request):
             'updated_at': latest_upload,
         })
     folders.sort(key=lambda f: _natural_key(f['project'].project_name))
-    quote_photo_count = QuotePhoto.objects.count()
-    return render(request, 'projects/photo_library.html', {
-        'folders': folders, 'query': q, 'quote_photo_count': quote_photo_count,
-    })
+    ctx['folders'] = folders
+    return render(request, 'projects/photo_library.html', ctx)
 
 
 def _natural_key(text):
@@ -346,9 +381,14 @@ def photo_library_project(request, pk):
     """All install-report photos for a single project, sorted by file name A-Z."""
     project = get_object_or_404(Project, pk=pk)
     report = get_object_or_404(InstallationReport, project=project)
-    photos = sorted(report.photos.defer('file_data'), key=_photo_sort_key)
+    sel = selected_filters(request.GET)
+    qs = filter_photos(report.photos.defer('file_data').prefetch_related('categories'), sel)
+    photos = tag_lines(sorted(qs, key=_photo_sort_key))
     return render(request, 'projects/photo_library_project.html', {
-        'project': project, 'photos': photos,
+        'project': project, 'photos': photos, 'sel': sel, 'tag_data': tag_data(),
+        'is_bulk': False, 'page_title': project.project_name,
+        'bulk_url': f'/photo-library/{project.pk}/bulk/',
+        'total': len(photos), 'total_all': report.photos.count(),
     })
 
 
@@ -428,6 +468,12 @@ def photo_library_bulk(request, pk):
         caption = request.POST.get('caption', '').strip()[:200]
         n = qs.update(caption=caption)
         return JsonResponse({'ok': True, 'count': n, 'caption': caption})
+    if action == 'categorise':
+        mode = request.POST.get('mode', 'add')
+        if mode not in ('add', 'remove', 'replace'):
+            return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
+        n = apply_categories(qs.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')))
+        return JsonResponse({'ok': True, 'count': n})
     if action == 'delete':
         n = 0
         for p in qs.defer('file_data'):

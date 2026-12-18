@@ -233,10 +233,22 @@ def todo_due(request, pk):
 @login_required
 @require_POST
 def todo_toggle(request, pk):
+    """Set a to-do's ticked state. The page says what it wants ({"is_done": true/false}) so a page
+    showing an out-of-date list cannot flip the item the wrong way; with no value it flips."""
     item = get_object_or_404(TodoItem, pk=pk, user=request.user)
-    item.is_done = not item.is_done
-    item.save(update_fields=['is_done'])
-    if item.is_done and item.shared_from_id and item.shared_from and item.shared_from.user_id != request.user.pk:
+    want = None
+    try:
+        body = json.loads(request.body or b'{}')
+        if isinstance(body, dict) and isinstance(body.get('is_done'), bool):
+            want = body['is_done']
+    except (ValueError, TypeError):
+        pass
+    new_state = want if want is not None else (not item.is_done)
+    changed = new_state != item.is_done
+    if changed:
+        item.is_done = new_state
+        item.save(update_fields=['is_done'])
+    if changed and item.is_done and item.shared_from_id and item.shared_from and item.shared_from.user_id != request.user.pk:
         Notification.objects.create(user=item.shared_from.user, type='todo', link='/',
                                     text=f'{_uname(request.user)} completed the to-do: {item.text}'[:300])
     return JsonResponse(dict(_todo_json(item), is_done=item.is_done))

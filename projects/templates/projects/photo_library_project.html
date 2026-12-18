@@ -1,5 +1,5 @@
 {% extends 'projects/base.html' %}
-{% block title %}{{ project.project_name }} — Photo Library{% endblock %}
+{% block title %}{{ page_title }} — Photo Library{% endblock %}
 {% block extra_style %}
 .gal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;}
 .gal-card{position:relative;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);overflow:hidden;box-shadow:var(--shadow);}
@@ -12,52 +12,142 @@
 .bulk-bar{position:sticky;top:0;z-index:20;display:none;align-items:center;gap:.6rem;flex-wrap:wrap;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);box-shadow:var(--shadow-md);padding:.6rem .9rem;margin-bottom:1rem;}
 .bulk-bar.show{display:flex;}
 .bulk-count{font-weight:600;font-size:.9rem;margin-right:auto;}
+.gal-tags{font-size:.72rem;color:var(--acc);font-weight:600;padding:0 .7rem .1rem;min-height:1.1rem;}
+.gal-folder{font-size:.68rem;color:var(--mut2);padding:0 .7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.tm-back{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:none;align-items:center;justify-content:center;padding:1rem;}
+.tm-box{background:var(--surf);color:var(--txt);border-radius:var(--rad-lg);box-shadow:var(--shadow-md);width:min(560px,100%);max-height:90vh;overflow:auto;padding:1.2rem 1.3rem;}
+.tm-sec{margin:.8rem 0;}
+.tm-sec b{display:block;font-size:.8rem;color:var(--mut);margin-bottom:.3rem;text-transform:uppercase;letter-spacing:.04em;}
+.tm-chips{display:flex;flex-wrap:wrap;gap:.4rem;}
+.tm-chips label{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--bdr);border-radius:99px;padding:.3rem .75rem;font-size:.84rem;cursor:pointer;background:var(--surf2);}
+.tm-chips label.on{border-color:var(--acc);background:var(--acc-bg);font-weight:600;}
+.tm-chips input{accent-color:var(--acc);}
+.up-box{background:var(--surf);border:2px dashed var(--bdr);border-radius:var(--rad-lg);padding:1rem 1.2rem;margin-bottom:1.1rem;}
+.up-bar{height:10px;background:var(--surf2);border-radius:99px;overflow:hidden;margin:.6rem 0 .3rem;}
+.up-bar div{height:100%;width:0;background:var(--acc);transition:width .2s;}
+.pg-row{display:flex;gap:.6rem;align-items:center;justify-content:center;margin:1.2rem 0;font-size:.85rem;color:var(--mut);}
 .lb-btn{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;border:none;background:rgba(22,163,74,.85);color:#fff;font-size:1.6rem;cursor:pointer;z-index:2;}
 {% endblock %}
 {% block content %}
 <div style="display:flex;align-items:center;gap:.8rem;margin-bottom:.4rem;flex-wrap:wrap;">
   <a href="{% url 'photo_library' %}" class="btn btn-ghost btn-sm">← Photo Library</a>
+  {% if is_bulk %}
+  {% if total_all %}<button type="button" class="btn btn-ghost btn-sm" onclick="showParts()">⬇ Download all</button>{% endif %}
+  {% else %}
   <a href="{% url 'project_edit' project.pk %}" class="btn btn-ghost btn-sm">Open Project</a>
   {% if photos %}
   <a href="{% url 'photo_library_project_zip' project.pk %}" class="btn btn-ghost btn-sm">⬇ Download all (zip)</a>
-  <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(true)">Select all</button>
   {% endif %}
+  {% endif %}
+  {% if photos %}<button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(true)">Select all</button>{% endif %}
+  {% if user.is_superuser %}<a href="{% url 'photo_categories' %}" class="btn btn-ghost btn-sm">⚙ Manage categories</a>{% endif %}
 </div>
+{% if is_bulk %}
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">📦 Bulk Photos</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">Photos uploaded in bulk that are not in a project yet. Categorise them here, then download them and add them to the right project folders.
+  {{ total_all }} photo{{ total_all|pluralize }} in total{% if sel %} · {{ total }} match the filters{% endif %}.</p>
+
+<div class="up-box" id="up-box">
+  <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;">
+    <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('up-folder').click()">📁 Upload a folder</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('up-files').click()">🖼 Upload photos</button>
+    <span style="font-size:.8rem;color:var(--mut);">Folders inside folders are fine. Keep this page open until it says it has finished; if it stops, upload the same folder again and photos already here are skipped.</span>
+  </div>
+  <input type="file" id="up-folder" webkitdirectory directory multiple style="display:none;" onchange="startUpload(this.files)">
+  <input type="file" id="up-files" multiple accept="image/*" style="display:none;" onchange="startUpload(this.files)">
+  <div id="up-status" style="display:none;">
+    <div class="up-bar"><div id="up-fill"></div></div>
+    <div id="up-text" style="font-size:.82rem;color:var(--txt2);"></div>
+    <div id="up-errors" style="font-size:.78rem;color:var(--red);margin-top:.3rem;"></div>
+  </div>
+</div>
+{% else %}
 <h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">{{ project.project_name }}</h1>
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:.2rem;">
   {{ project.customer }}{% if project.location %} · {{ project.location }}{% endif %}
   {% if project.project_number %} · Ref {{ project.project_number }}{% endif %}
   {% if project.sales_order %} · SO {{ project.sales_order }}{% endif %}
 </p>
-<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">{{ photos|length }} photo{{ photos|length|pluralize }} · sorted by file name A–Z</p>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">{{ total_all }} photo{{ total_all|pluralize }}{% if sel %} · {{ total }} match the filters{% endif %} · sorted by file name A–Z</p>
+{% endif %}
+
+{% include 'projects/_photo_filters.html' %}
 
 <div class="bulk-bar" id="bulk-bar">
   <span class="bulk-count" id="bulk-count">0 selected</span>
   <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(true)">Select all</button>
+  <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal(selectedIds(), null)">🏷 Categorise</button>
   <button type="button" class="btn btn-ghost btn-sm" onclick="bulkDownload()">⬇ Download selected</button>
-  <button type="button" class="btn btn-ghost btn-sm" onclick="bulkCaption()">✎ Set caption</button>
+  {% if not is_bulk %}<button type="button" class="btn btn-ghost btn-sm" onclick="bulkCaption()">✎ Set caption</button>{% endif %}
   <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="bulkDelete()">🗑 Delete</button>
   <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(false)">Clear</button>
 </div>
+
+{% if not photos %}
+<div style="text-align:center;color:var(--mut);padding:2rem 0;font-size:.9rem;">{% if sel %}No photos match those filters.{% elif is_bulk %}Nothing here yet - upload a folder above.{% else %}No photos.{% endif %}</div>
+{% endif %}
 
 <div class="gal-grid" id="gal-grid">
   {% for p in photos %}
   <div class="gal-card" data-pk="{{ p.pk }}">
     <input type="checkbox" class="gal-check" value="{{ p.pk }}" onchange="onSelect(this)" aria-label="Select photo">
-    <img src="{% url 'report_photo_thumb' p.pk %}?s=500" data-full="{% url 'report_photo_file' p.pk %}" loading="lazy" alt="{{ p.caption }}" onclick="openLb(this)">
+    <img src="{{ p.thumb_url }}?s=500" data-full="{{ p.file_url }}" loading="lazy" alt="{{ p.caption }}" onclick="openLb(this)">
     <div class="gal-name" title="{{ p.file_original_name }}">{{ p.file_original_name|default:"(no name)" }}</div>
+    {% if is_bulk and p.folder %}<div class="gal-folder" title="{{ p.folder }}">📁 {{ p.folder }}</div>{% endif %}
+    <div class="gal-tags" data-tags="{{ p.tag_ids }}">{{ p.tag_text }}</div>
     <div class="gal-actions">
-      <span class="gal-caption" data-caption>{{ p.caption|default:"—" }} · {{ p.uploaded_at|date:"j M Y" }}</span>
-      <a href="{% url 'report_photo_file' p.pk %}" download class="btn btn-ghost btn-sm" style="padding:2px 8px;">⬇</a>
+      <span class="gal-caption" data-caption>{% if is_bulk %}{{ p.uploaded_at|date:"j M Y" }}{% else %}{{ p.caption|default:"—" }} · {{ p.uploaded_at|date:"j M Y" }}{% endif %}</span>
+      <span style="display:flex;gap:.3rem;">
+        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;" title="Categorise this photo" onclick="openTagModal([{{ p.pk }}], '{{ p.tag_ids }}')">🏷</button>
+        <a href="{{ p.file_url }}" download class="btn btn-ghost btn-sm" style="padding:2px 8px;">⬇</a>
+      </span>
     </div>
   </div>
   {% endfor %}
+</div>
+{% if is_bulk and pages > 1 %}
+<div class="pg-row">
+  {% if has_prev %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'-1' }}">← Previous</a>{% endif %}
+  <span>Page {{ page }} of {{ pages }}</span>
+  {% if has_next %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'1' }}">Next →</a>{% endif %}
+</div>
+{% endif %}
+
+<div class="tm-back" id="tm-back" onclick="if(event.target===this)closeTagModal()">
+  <div class="tm-box">
+    <h3 style="margin:0 0 .2rem;font-size:1.1rem;" id="tm-title">Categorise photos</h3>
+    <div style="font-size:.8rem;color:var(--mut);" id="tm-sub"></div>
+    <div class="tm-sec" id="tm-modes">
+      <b>What to do</b>
+      <div class="tm-chips">
+        <label class="on"><input type="radio" name="tm-mode" value="add" checked> Add these tags</label>
+        <label><input type="radio" name="tm-mode" value="replace"> Replace all tags with these</label>
+        <label><input type="radio" name="tm-mode" value="remove"> Remove these tags</label>
+      </div>
+    </div>
+    <div class="tm-sec"><b>Type</b><div class="tm-chips" id="tm-types"></div></div>
+    <div id="tm-subs"></div>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;">
+      <button type="button" class="btn btn-ghost btn-sm" onclick="closeTagModal()">Cancel</button>
+      <button type="button" class="btn btn-primary btn-sm" id="tm-apply" onclick="applyTags()">Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="tm-back" id="parts-back" onclick="if(event.target===this)this.style.display='none'">
+  <div class="tm-box" style="width:min(420px,100%);">
+    <h3 style="margin:0 0 .4rem;font-size:1.1rem;">Download all Bulk Photos</h3>
+    <p style="font-size:.82rem;color:var(--mut);margin:0 0 .6rem;">Split into parts so each download is a manageable size. The zips keep the original folder names.</p>
+    <div id="parts-list" style="display:flex;flex-direction:column;gap:.4rem;font-size:.9rem;">Loading…</div>
+    <div style="text-align:right;margin-top:.8rem;"><button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('parts-back').style.display='none'">Close</button></div>
+  </div>
 </div>
 {% endblock %}
 {% block extra_js %}
 <script>
 const CSRF = '{{ csrf_token }}';
-const BULK_URL = '{% url "photo_library_bulk" project.pk %}';
+const BULK_URL = '{{ bulk_url }}';
+const IS_BULK = {% if is_bulk %}true{% else %}false{% endif %};
 
 // ── Selection ───────────────────────────────────────────────────────────────
 function checks(){ return Array.from(document.querySelectorAll('.gal-check')); }
@@ -108,6 +198,133 @@ async function bulkDelete(){
   const d = await bulkPost('delete');
   if(d.ok) location.reload();
 }
+
+
+// ── Categorise (single photo or the selected photos) ─────────────────────────
+const TAGS = JSON.parse(document.getElementById('tag-data').textContent);
+let tmPhotoIds = [], tmChosen = new Set(), tmSingle = false;
+function openTagModal(ids, currentCsv){
+  if(!ids.length) return;
+  tmPhotoIds = ids.map(String);
+  tmSingle = currentCsv !== null;
+  tmChosen = new Set((currentCsv || '').split(',').filter(Boolean).map(Number));
+  document.getElementById('tm-title').textContent = tmSingle ? 'Categorise this photo' : `Categorise ${ids.length} photo${ids.length>1?'s':''}`;
+  document.getElementById('tm-sub').textContent = tmSingle ? 'Tick everything that applies. Saving replaces this photo\'s tags.' : 'Choose what to do, then tick the tags.';
+  document.getElementById('tm-modes').style.display = tmSingle ? 'none' : '';
+  if(tmSingle) document.querySelector('input[name="tm-mode"][value="replace"]').checked = true;
+  else document.querySelector('input[name="tm-mode"][value="add"]').checked = true;
+  syncModeChips();
+  renderTagModal();
+  document.getElementById('tm-back').style.display = 'flex';
+}
+function closeTagModal(){ document.getElementById('tm-back').style.display = 'none'; }
+function syncModeChips(){
+  document.querySelectorAll('#tm-modes label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+}
+document.querySelectorAll('input[name="tm-mode"]').forEach(r => r.addEventListener('change', syncModeChips));
+function chip(id, name, checked, onchange){
+  const l = document.createElement('label'); if(checked) l.className = 'on';
+  const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked;
+  i.addEventListener('change', () => { onchange(i.checked); renderTagModal(); });
+  l.appendChild(i); l.appendChild(document.createTextNode(name)); return l;
+}
+function renderTagModal(){
+  const typeBox = document.getElementById('tm-types'); typeBox.innerHTML = '';
+  TAGS.types.forEach(t => typeBox.appendChild(chip(t.id, t.name, tmChosen.has(t.id), on => on ? tmChosen.add(t.id) : tmChosen.delete(t.id))));
+  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
+  const subs = document.getElementById('tm-subs'); subs.innerHTML = '';
+  if(!chosenTypes.length){
+    subs.innerHTML = '<div style="font-size:.82rem;color:var(--mut);">Tick a type to see its choices (colour, decking, operation, application).</div>';
+    return;
+  }
+  TAGS.dims.forEach(d => {
+    const opts = TAGS.options.filter(o => o.dim === d.key && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t))));
+    if(!opts.length) return;
+    const sec = document.createElement('div'); sec.className = 'tm-sec';
+    sec.innerHTML = `<b>${d.label}</b>`;
+    const row = document.createElement('div'); row.className = 'tm-chips';
+    opts.forEach(o => row.appendChild(chip(o.id, o.name, tmChosen.has(o.id), on => on ? tmChosen.add(o.id) : tmChosen.delete(o.id))));
+    sec.appendChild(row); subs.appendChild(sec);
+  });
+}
+async function applyTags(){
+  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
+  const visibleOpts = TAGS.options.filter(o => tmChosen.has(o.id) && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t)))).map(o => o.id);
+  const cats = chosenTypes.concat(visibleOpts);
+  const mode = document.querySelector('input[name="tm-mode"]:checked').value;
+  if(!cats.length && mode !== 'replace'){ alert('Tick at least one tag first.'); return; }
+  if(!cats.length && mode === 'replace' && !confirm('No tags ticked - this will clear all tags from the photo(s). Continue?')) return;
+  const btn = document.getElementById('tm-apply'); btn.disabled = true;
+  const fd = new FormData();
+  fd.append('action', 'categorise'); fd.append('mode', mode);
+  tmPhotoIds.forEach(i => fd.append('ids', i));
+  cats.forEach(c => fd.append('cats', c));
+  try{
+    const r = await fetch(BULK_URL, {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+    const d = await r.json().catch(() => ({ok:false}));
+    if(d.ok) location.reload(); else { alert(d.error || 'That did not work. Please try again.'); btn.disabled = false; }
+  }catch(e){ alert('Could not reach the server. Please try again.'); btn.disabled = false; }
+}
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeTagModal(); });
+
+// ── Bulk Photos: upload a folder one photo at a time, and download in parts ──
+const UP_EXT = ['jpg','jpeg','png','gif','webp','heic','heif','bmp','tif','tiff'];
+let upBusy = false;
+async function startUpload(fileList){
+  const all = Array.from(fileList || []);
+  document.getElementById('up-folder').value = ''; document.getElementById('up-files').value = '';
+  if(!all.length || upBusy) return;
+  const photos = all.filter(f => UP_EXT.includes((f.name.split('.').pop() || '').toLowerCase()));
+  const skipped = all.length - photos.length;
+  if(!photos.length){ alert('No photos found in that selection.'); return; }
+  const totalBytes = photos.reduce((n, f) => n + f.size, 0);
+  if(!confirm(`Upload ${photos.length} photo${photos.length>1?'s':''} (${(totalBytes/1048576).toFixed(0)} MB)?` + (skipped ? `\n${skipped} other file${skipped>1?'s':''} will be skipped.` : ''))) return;
+  upBusy = true;
+  const status = document.getElementById('up-status'), fill = document.getElementById('up-fill');
+  const text = document.getElementById('up-text'), errs = document.getElementById('up-errors');
+  status.style.display = 'block'; errs.textContent = '';
+  let done = 0, ok = 0, dup = 0, failed = [], doneBytes = 0, next = 0;
+  const refresh = () => {
+    fill.style.width = (100 * doneBytes / totalBytes).toFixed(1) + '%';
+    text.textContent = `${done} of ${photos.length} done · ${(doneBytes/1048576).toFixed(0)} of ${(totalBytes/1048576).toFixed(0)} MB`;
+  };
+  refresh();
+  async function worker(){
+    while(next < photos.length){
+      const f = photos[next++];
+      const rel = f.webkitRelativePath || '';
+      const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+      let result = null;
+      for(let attempt = 0; attempt < 3 && !result; attempt++){
+        try{
+          const fd = new FormData(); fd.append('photo', f); fd.append('folder', folder);
+          const r = await fetch('/bulk-photos/upload/', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+          if(r.status === 413) { result = {ok:false, error:'too large for the server'}; break; }
+          result = await r.json();
+        }catch(e){ await new Promise(res => setTimeout(res, 1500)); }
+      }
+      if(!result) result = {ok:false, error:'connection problem'};
+      if(result.ok){ if(result.duplicate) dup++; else ok++; }
+      else failed.push(`${f.name}: ${result.error || 'failed'}`);
+      done++; doneBytes += f.size; refresh();
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  upBusy = false;
+  text.textContent = `Finished: ${ok} uploaded` + (dup ? `, ${dup} already there` : '') + (failed.length ? `, ${failed.length} failed` : '') + (skipped ? `, ${skipped} other files skipped` : '') + '.';
+  if(failed.length) errs.innerHTML = failed.slice(0, 20).map(x => x.replace(/</g,'&lt;')).join('<br>') + (failed.length > 20 ? `<br>…and ${failed.length - 20} more` : '');
+  if(ok && !failed.length) setTimeout(() => location.reload(), 1500);
+}
+async function showParts(){
+  document.getElementById('parts-back').style.display = 'flex';
+  const box = document.getElementById('parts-list');
+  try{
+    const r = await fetch('/bulk-photos/parts/'); const d = await r.json();
+    if(!d.parts.length){ box.textContent = 'Nothing to download.'; return; }
+    box.innerHTML = d.parts.map(p => `<a class="btn btn-ghost btn-sm" href="/bulk-photos/zip/?part=${p.n}">⬇ Part ${p.n} of ${d.parts.length} — ${p.count} photos, ${p.mb || '<1'} MB</a>`).join('');
+  }catch(e){ box.textContent = 'Could not load the list. Please try again.'; }
+}
+window.addEventListener('beforeunload', e => { if(upBusy){ e.preventDefault(); e.returnValue = ''; } });
 
 // ── Lightbox with arrows + keyboard ─────────────────────────────────────────
 let lbIdx = -1, lbEl = null;

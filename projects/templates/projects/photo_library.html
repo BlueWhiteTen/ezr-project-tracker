@@ -12,6 +12,12 @@
 .folder-body{padding:.8rem .9rem;}
 .folder-name{font-weight:600;font-size:.92rem;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .folder-meta{font-size:.74rem;color:var(--mut);margin-top:2px;}
+.res-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:1rem;}
+.res-card{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);overflow:hidden;box-shadow:var(--shadow);}
+.res-card img{width:100%;height:150px;object-fit:cover;display:block;cursor:zoom-in;}
+.res-body{padding:.5rem .7rem;font-size:.74rem;color:var(--mut);}
+.res-body a{font-weight:600;font-size:.8rem;color:var(--txt);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.res-tags{color:var(--acc);font-weight:600;margin-top:2px;}
 .lib-empty{color:var(--mut2);font-size:.9rem;padding:2rem 0;text-align:center;}
 {% endblock %}
 {% block content %}
@@ -27,8 +33,20 @@
   <div style="color:var(--mut2);">→</div>
 </a>
 
+<a href="{% url 'bulk_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+  <div style="font-size:1.6rem;">📦</div>
+  <div style="flex:1;">
+    <div style="font-weight:600;font-size:.95rem;">Bulk Photos</div>
+    <div style="font-size:.78rem;color:var(--mut);">{{ bulk_count }} photo{{ bulk_count|pluralize }} waiting to be sorted · upload whole folders here</div>
+  </div>
+  <div style="color:var(--mut2);">→</div>
+</a>
+
+{% include 'projects/_photo_filters.html' %}
+
 <div style="margin-bottom:1rem;">
   <a href="{% url 'photo_library_latest' %}" class="btn btn-ghost btn-sm">🕒 Latest uploads</a>
+  {% if user.is_superuser %}<a href="{% url 'photo_categories' %}" class="btn btn-ghost btn-sm">⚙ Manage categories</a>{% endif %}
   <span style="color:var(--mut);font-size:.8rem;margin-left:.6rem;">Folders sorted by project name A–Z</span>
 </div>
 
@@ -36,7 +54,25 @@
   <input type="text" name="q" value="{{ query }}" placeholder="Search by project, customer or location…" onchange="this.form.submit()">
 </form>
 
-{% if folders %}
+{% if sel %}
+  {% if results %}
+  <p style="color:var(--mut);font-size:.85rem;margin-bottom:.8rem;">{{ result_total }} matching photo{{ result_total|pluralize }}{% if result_total > result_shown %} · showing the newest {{ result_shown }}{% endif %}</p>
+  <div class="res-grid">
+    {% for r in results %}
+    <div class="res-card">
+      <img src="{{ r.photo.thumb_url }}?s=400" data-full="{{ r.photo.file_url }}" loading="lazy" alt="" onclick="window.open(this.dataset.full, '_blank')">
+      <div class="res-body">
+        <a href="{{ r.link }}" title="{{ r.label }}">{{ r.label }}</a>
+        {% if r.sub %}<div>{{ r.sub }}</div>{% endif %}
+        <div class="res-tags">{{ r.photo.tag_text }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="lib-empty">No photos match those filters yet. Photos only show here once they have been categorised inside a project or in Bulk Photos.</div>
+  {% endif %}
+{% elif folders %}
 <div class="folder-grid">
   {% for f in folders %}
   <a href="{% url 'photo_library_project' f.project.pk %}" class="folder-card">

@@ -461,6 +461,31 @@ class InstallationReport(models.Model):
         return f"Report — {self.project}"
 
 
+class PhotoCategory(models.Model):
+    """One choice in the photo filters. dimension 'type' rows are the main categories
+    (Trimline, Longspan, ...); the other rows are sub-choices that become available for
+    the main categories listed in `types`."""
+    DIMENSIONS = [
+        ('type', 'Type'),
+        ('colour', 'Upright colour'),
+        ('decking', 'Decking material'),
+        ('operation', 'Operation'),
+        ('application', 'Application'),
+    ]
+    dimension  = models.CharField(max_length=20, choices=DIMENSIONS)
+    name       = models.CharField(max_length=100)
+    sort_order = models.PositiveIntegerField(default=0)
+    types      = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='options',
+                                        limit_choices_to={'dimension': 'type'})
+
+    class Meta:
+        ordering = ['dimension', 'sort_order', 'name']
+        unique_together = [('dimension', 'name')]
+
+    def __str__(self):
+        return f'{self.get_dimension_display()}: {self.name}'
+
+
 class ReportPhoto(models.Model):
     report    = models.ForeignKey(InstallationReport, on_delete=models.CASCADE, related_name='photos')
     image     = models.ImageField(upload_to='report_photos/', null=True, blank=True)
@@ -470,6 +495,47 @@ class ReportPhoto(models.Model):
     caption   = models.CharField(max_length=200, blank=True)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     fitter_link = models.ForeignKey('FitterLink', null=True, blank=True, on_delete=models.SET_NULL, related_name='photos')
+    categories = models.ManyToManyField('PhotoCategory', blank=True, related_name='report_photos')
+
+    @property
+    def thumb_url(self):
+        return f'/report/photo/{self.pk}/thumb/'
+
+    @property
+    def file_url(self):
+        return f'/report/photo/{self.pk}/file/'
+
+    @property
+    def folder_label(self):
+        return ''
+
+
+class BulkPhoto(models.Model):
+    """A photo uploaded in bulk that is not linked to a project yet (sorted later)."""
+    file_data = StoredBinaryField(null=True, blank=True)
+    file_mime = models.CharField(max_length=100, blank=True)
+    file_original_name = models.CharField(max_length=200, blank=True)
+    folder = models.CharField(max_length=500, blank=True, help_text='Folder the photo was in on the uploader\'s computer')
+    file_size = models.PositiveBigIntegerField(default=0)
+    caption = models.CharField(max_length=200, blank=True)
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    categories = models.ManyToManyField('PhotoCategory', blank=True, related_name='bulk_photos')
+
+    class Meta:
+        ordering = ['folder', 'file_original_name', 'pk']
+
+    @property
+    def thumb_url(self):
+        return f'/bulk-photo/{self.pk}/thumb/'
+
+    @property
+    def file_url(self):
+        return f'/bulk-photo/{self.pk}/file/'
+
+    @property
+    def folder_label(self):
+        return self.folder
 
 
 class SurveyPhoto(models.Model):

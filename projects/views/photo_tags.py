@@ -1,0 +1,306 @@
+"""Photo categories (filters), the Bulk Photos folder and the settings page for the category lists."""
+import os
+import re
+import tempfile
+import zipfile
+
+from django.contrib.auth.decorators import login_required
+from django.db import transaction
+from django.http import FileResponse, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from ..models import BulkPhoto, PhotoCategory, ReportPhoto
+from .utils import check_upload
+
+DIMENSIONS = [(k, label) for k, label in PhotoCategory.DIMENSIONS]
+SUB_DIMENSIONS = [(k, label) for k, label in DIMENSIONS if k != 'type']
+IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'}
+PAGE_SIZE = 60
+ZIP_PART_BYTES = 250 * 1024 * 1024
+
+
+# ── Category data used by every photo page ───────────────────────────────────────
+
+def tag_data():
+    """The choices as plain data for the pages' scripts: types, and options with the types they apply to."""
+    cats = list(PhotoCategory.objects.prefetch_related('types'))
+    types = [{'id': c.pk, 'name': c.name} for c in cats if c.dimension == 'type']
+    options = [
+        {'id': c.pk, 'name': c.name, 'dim': c.dimension, 'types': [t.pk for t in c.types.all()]}
+        for c in cats if c.dimension != 'type'
+    ]
+    return {
+        'dims': [{'key': k, 'label': label} for k, label in SUB_DIMENSIONS],
+        'types': types, 'options': options,
+    }
+
+
+def selected_filters(params):
+    """{'type': 3, 'colour': 7, ...} from ?type=&colour=... (only ids that exist)."""
+    sel = {}
+    for key, _ in DIMENSIONS:
+        v = params.get(key, '')
+        if str(v).isdigit():
+            sel[key] = int(v)
+    if sel:
+        valid = set(PhotoCategory.objects.filter(pk__in=sel.values()).values_list('pk', flat=True))
+        sel = {k: v for k, v in sel.items() if v in valid}
+    return sel
+
+
+def filter_photos(qs, sel):
+    for pk in sel.values():
+        qs = qs.filter(categories__pk=pk)      # one join per filter = every chosen filter must match
+    return qs.distinct() if sel else qs
+
+
+def tag_lines(photos):
+    """Attach .tag_text (e.g. 'Trimline · Blue · Chipboard') and .tag_ids to each photo."""
+    for p in photos:
+        cats = sorted(p.categories.all(), key=lambda c: ([d for d, _ in DIMENSIONS].index(c.dimension), c.sort_order))
+        p.tag_text = ' · '.join(c.name for c in cats)
+        p.tag_ids = ','.join(str(c.pk) for c in cats)
+    return photos
+
+
+def apply_categories(photos, mode, ids):
+    """mode: add | remove | replace. photos: iterable of ReportPhoto/BulkPhoto."""
+    cats = list(PhotoCategory.objects.filter(pk__in=ids))
+    if mode in ('add', 'remove') and not cats:
+        return 0
+    n = 0
+    with transaction.atomic():
+        for p in photos:
+            if mode == 'add':
+                p.categories.add(*cats)
+            elif mode == 'remove':
+                p.categories.remove(*cats)
+            else:
+                p.categories.set(cats)
+            n += 1
+    return n
+
+
+def parse_ids(values):
+    out = []
+    for v in values:
+        if str(v).isdigit():
+            out.append(int(v))
+    return out
+
+
+# ── Bulk Photos folder ───────────────────────────────────────────────────────────
+
+def _bulk_qs():
+    return BulkPhoto.objects.defer('file_data').prefetch_related('categories')
+
+
+@login_required
+def bulk_photos(request):
+    sel = selected_filters(request.GET)
+    qs = filter_photos(_bulk_qs(), sel).order_by('folder', 'file_original_name', 'pk')
+    total_all = BulkPhoto.objects.count()
+    total = qs.count()
+    try:
+        page = max(1, int(request.GET.get('page', 1)))
+    except ValueError:
+        page = 1
+    photos = tag_lines(list(qs[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]))
+    pages = max(1, -(-total // PAGE_SIZE))
+    params = request.GET.copy()
+    params.pop('page', None)
+    return render(request, 'projects/photo_library_project.html', {
+        'is_bulk': True,
+        'page_title': 'Bulk Photos',
+        'photos': photos, 'sel': sel, 'tag_data': tag_data(),
+        'total': total, 'total_all': total_all, 'page': page, 'pages': pages,
+        'has_prev': page > 1, 'has_next': page < pages,
+        'qs_keep': params.urlencode(),
+        'bulk_url': '/bulk-photos/action/',
+    })
+
+
+@login_required
+@require_POST
+def bulk_photo_upload(request):
+    """One photo per request (the page sends a whole folder one file at a time)."""
+    f = request.FILES.get('photo')
+    if not f:
+        return JsonResponse({'ok': False, 'error': 'No file'}, status=400)
+    name = os.path.basename(f.name or '') or 'photo'
+    ext = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+    mime = (f.content_type or '').lower()
+    if ext not in IMAGE_EXTENSIONS and not mime.startswith('image/'):
+        return JsonResponse({'ok': False, 'skipped': True, 'error': 'Not a photo - skipped'})
+    err = check_upload(f, 'photo')
+    if err:
+        return JsonResponse({'ok': False, 'error': err})
+    folder = (request.POST.get('folder') or '').strip().strip('/\\')[:500]
+    if BulkPhoto.objects.filter(folder=folder, file_original_name=name[:200], file_size=f.size).exists():
+        return JsonResponse({'ok': True, 'duplicate': True})       # already uploaded (e.g. a resumed upload)
+    BulkPhoto.objects.create(
+        file_data=f.read(), file_mime=mime or 'image/jpeg', file_original_name=name[:200],
+        folder=folder, file_size=f.size, uploaded_by=request.user,
+    )
+    return JsonResponse({'ok': True})
+
+
+@login_required
+def bulk_photo_file(request, pk):
+    photo = get_object_or_404(BulkPhoto, pk=pk)
+    if not photo.file_data:
+        return HttpResponse('Not found', status=404)
+    resp = HttpResponse(bytes(photo.file_data), content_type=photo.file_mime or 'image/jpeg')
+    resp['Content-Disposition'] = f'inline; filename="{photo.file_original_name or "photo.jpg"}"'
+    resp['Cache-Control'] = 'private, max-age=86400'
+    return resp
+
+
+@login_required
+def bulk_photo_thumb(request, pk):
+    from .photos import _thumbnail_response
+    try:
+        size = max(60, min(int(request.GET.get('s', 400)), 1600))
+    except ValueError:
+        size = 400
+    photo = get_object_or_404(BulkPhoto, pk=pk)
+    if not photo.file_data:
+        return HttpResponse('Not found', status=404)
+    return _thumbnail_response(bytes(photo.file_data), photo.file_mime, size)
+
+
+def _safe_zip_path(folder, name, used, fallback):
+    parts = [re.sub(r'[^A-Za-z0-9._ -]+', '_', seg).strip() or '_' for seg in re.split(r'[\\/]+', folder or '') if seg]
+    base = os.path.basename(name or '') or fallback
+    stem, ext = os.path.splitext(base)
+    path = '/'.join(parts + [base])
+    i = 1
+    while path.lower() in used:
+        i += 1
+        path = '/'.join(parts + [f'{stem} ({i}){ext}'])
+    used.add(path.lower())
+    return path
+
+
+def _zip_bulk(photo_ids, zip_name):
+    tmp = tempfile.TemporaryFile()
+    used = set()
+    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED, allowZip64=True) as zf:
+        for pk in photo_ids:                       # one photo in memory at a time
+            p = BulkPhoto.objects.filter(pk=pk).only('file_data', 'file_original_name', 'folder').first()
+            if p and p.file_data:
+                zf.writestr(_safe_zip_path(p.folder, p.file_original_name, used, f'photo-{p.pk}.jpg'), bytes(p.file_data))
+    tmp.seek(0)
+    safe = re.sub(r'[^A-Za-z0-9._ -]+', '_', zip_name).strip() or 'photos'
+    return FileResponse(tmp, as_attachment=True, filename=f'{safe}.zip', content_type='application/zip')
+
+
+def _zip_parts():
+    """Split every bulk photo into download parts of about 250 MB so no single request runs long."""
+    parts, cur, size = [], [], 0
+    for pk, sz in BulkPhoto.objects.order_by('folder', 'file_original_name', 'pk').values_list('pk', 'file_size'):
+        if cur and size + sz > ZIP_PART_BYTES:
+            parts.append((cur, size)); cur, size = [], 0
+        cur.append(pk); size += sz
+    if cur:
+        parts.append((cur, size))
+    return parts
+
+
+@login_required
+def bulk_photos_parts(request):
+    parts = _zip_parts()
+    return JsonResponse({'parts': [{'n': i + 1, 'count': len(ids), 'mb': round(sz / 1048576)} for i, (ids, sz) in enumerate(parts)]})
+
+
+@login_required
+def bulk_photos_zip(request):
+    parts = _zip_parts()
+    try:
+        n = int(request.GET.get('part', 1))
+    except ValueError:
+        n = 1
+    if not parts or not (1 <= n <= len(parts)):
+        return HttpResponse('Nothing to download', status=404)
+    label = f'Bulk photos - part {n} of {len(parts)}'
+    return _zip_bulk(parts[n - 1][0], label)
+
+
+@login_required
+@require_POST
+def bulk_photos_action(request):
+    """download | delete | categorise for selected Bulk Photos."""
+    action = request.POST.get('action', '')
+    ids = parse_ids(request.POST.getlist('ids'))
+    qs = BulkPhoto.objects.filter(pk__in=ids)
+    if not ids or not qs.exists():
+        return JsonResponse({'ok': False, 'error': 'No photos selected'}, status=400)
+    if action == 'download':
+        order = list(qs.order_by('folder', 'file_original_name', 'pk').values_list('pk', flat=True))
+        return _zip_bulk(order, 'Bulk photos selected')
+    if action == 'delete':
+        n = qs.count()
+        qs.delete()
+        return JsonResponse({'ok': True, 'count': n})
+    if action == 'categorise':
+        mode = request.POST.get('mode', 'add')
+        if mode not in ('add', 'remove', 'replace'):
+            return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
+        n = apply_categories(qs, mode, parse_ids(request.POST.getlist('cats')))
+        return JsonResponse({'ok': True, 'count': n})
+    return JsonResponse({'ok': False, 'error': 'Unknown action'}, status=400)
+
+
+# ── Settings page (superusers) ───────────────────────────────────────────────────
+
+@login_required
+def photo_categories_settings(request):
+    if not request.user.is_superuser:
+        return redirect('photo_library')
+    cats = list(PhotoCategory.objects.prefetch_related('types'))
+    types = [c for c in cats if c.dimension == 'type']
+    groups = []
+    for key, label in DIMENSIONS:
+        rows = [c for c in cats if c.dimension == key]
+        for r in rows:
+            r.type_ids = {t.pk for t in r.types.all()}
+        groups.append({'key': key, 'label': label, 'rows': rows})
+    return render(request, 'projects/photo_categories.html', {'groups': groups, 'types': types})
+
+
+@login_required
+@require_POST
+def photo_categories_save(request):
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Superusers only'}, status=403)
+    action = request.POST.get('action', '')
+    dims = {k for k, _ in DIMENSIONS}
+    name = (request.POST.get('name') or '').strip()[:100]
+    if action == 'add':
+        dim = request.POST.get('dimension', '')
+        if dim not in dims or not name:
+            return JsonResponse({'ok': False, 'error': 'Give it a name'}, status=400)
+        if PhotoCategory.objects.filter(dimension=dim, name__iexact=name).exists():
+            return JsonResponse({'ok': False, 'error': 'That choice already exists'}, status=400)
+        nxt = (PhotoCategory.objects.filter(dimension=dim).order_by('-sort_order').values_list('sort_order', flat=True).first() or 0) + 1
+        c = PhotoCategory.objects.create(dimension=dim, name=name, sort_order=nxt)
+        if dim != 'type':
+            c.types.set(PhotoCategory.objects.filter(pk__in=parse_ids(request.POST.getlist('types')), dimension='type'))
+        return JsonResponse({'ok': True})
+    c = get_object_or_404(PhotoCategory, pk=request.POST.get('id'))
+    if action == 'delete':
+        c.delete()
+        return JsonResponse({'ok': True})
+    if action == 'save':
+        if not name:
+            return JsonResponse({'ok': False, 'error': 'Give it a name'}, status=400)
+        if PhotoCategory.objects.filter(dimension=c.dimension, name__iexact=name).exclude(pk=c.pk).exists():
+            return JsonResponse({'ok': False, 'error': 'That choice already exists'}, status=400)
+        c.name = name
+        c.save(update_fields=['name'])
+        if c.dimension != 'type':
+            c.types.set(PhotoCategory.objects.filter(pk__in=parse_ids(request.POST.getlist('types')), dimension='type'))
+        return JsonResponse({'ok': True})
+    return JsonResponse({'ok': False, 'error': 'Unknown action'}, status=400)

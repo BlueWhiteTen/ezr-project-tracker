@@ -1,0 +1,79 @@
+{% extends 'projects/base.html' %}
+{% block title %}Photo categories — Project Tracker{% endblock %}
+{% block extra_style %}
+.pc-group{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:1rem 1.2rem;margin-bottom:1.2rem;}
+.pc-group h2{font-size:1.05rem;margin:0 0 .7rem;}
+.pc-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.45rem 0;border-top:1px solid var(--bdr);}
+.pc-row:first-of-type{border-top:none;}
+.pc-row input[type=text]{border:1px solid var(--bdr);border-radius:var(--rad);padding:.35rem .6rem;font-family:inherit;font-size:.88rem;width:190px;background:var(--surf);color:var(--txt);}
+.pc-types{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.8rem;color:var(--txt2);flex:1;}
+.pc-types label{display:inline-flex;align-items:center;gap:.25rem;cursor:pointer;}
+.pc-types input{accent-color:var(--acc);}
+.pc-add{background:var(--surf2);border-radius:var(--rad);padding:.5rem .6rem;margin-top:.5rem;}
+{% endblock %}
+{% block content %}
+<a href="{% url 'photo_library' %}" class="btn btn-ghost btn-sm" style="margin-bottom:.8rem;">← Photo Library</a>
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.3rem;">⚙ Photo categories</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;max-width:720px;">These are the choices used to categorise and filter photos. Under each choice, tick the types it is available for. Renaming a choice keeps it on the photos that already have it. Deleting a choice removes it from those photos.</p>
+
+{% for g in groups %}
+<div class="pc-group" data-dim="{{ g.key }}">
+  <h2>{{ g.label }}</h2>
+  {% for r in g.rows %}
+  <div class="pc-row" data-id="{{ r.pk }}">
+    <input type="text" value="{{ r.name }}" maxlength="100" aria-label="Name">
+    {% if g.key != 'type' %}
+    <div class="pc-types">
+      {% for t in types %}<label><input type="checkbox" value="{{ t.pk }}"{% if t.pk in r.type_ids %} checked{% endif %}> {{ t.name }}</label>{% endfor %}
+    </div>
+    {% else %}<div class="pc-types"></div>{% endif %}
+    <button type="button" class="btn btn-ghost btn-sm" onclick="saveRow(this)">Save</button>
+    <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="deleteRow(this)">Delete</button>
+  </div>
+  {% endfor %}
+  <div class="pc-row pc-add" data-new="1">
+    <input type="text" placeholder="Add a new {{ g.label|lower }}…" maxlength="100" aria-label="New name">
+    {% if g.key != 'type' %}
+    <div class="pc-types">
+      {% for t in types %}<label><input type="checkbox" value="{{ t.pk }}" checked> {{ t.name }}</label>{% endfor %}
+    </div>
+    {% else %}<div class="pc-types"></div>{% endif %}
+    <button type="button" class="btn btn-primary btn-sm" onclick="addRow(this)">+ Add</button>
+  </div>
+</div>
+{% endfor %}
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+async function post(fd){
+  fd.append('csrfmiddlewaretoken', CSRF);
+  const r = await fetch('{% url "photo_categories_save" %}', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+  const d = await r.json().catch(() => ({ok:false, error:'Server problem'}));
+  if(!d.ok){ alert(d.error || 'That did not work.'); return false; }
+  return true;
+}
+function typesOf(row){ return Array.from(row.querySelectorAll('.pc-types input:checked')).map(i => i.value); }
+async function saveRow(btn){
+  const row = btn.closest('.pc-row');
+  const fd = new FormData(); fd.append('action', 'save'); fd.append('id', row.dataset.id);
+  fd.append('name', row.querySelector('input[type=text]').value);
+  typesOf(row).forEach(t => fd.append('types', t));
+  if(await post(fd)){ btn.textContent = 'Saved ✓'; setTimeout(() => btn.textContent = 'Save', 1500); }
+}
+async function deleteRow(btn){
+  const row = btn.closest('.pc-row');
+  const name = row.querySelector('input[type=text]').value;
+  if(!confirm(`Delete "${name}"? It will be removed from every photo that has it.`)) return;
+  const fd = new FormData(); fd.append('action', 'delete'); fd.append('id', row.dataset.id);
+  if(await post(fd)) location.reload();
+}
+async function addRow(btn){
+  const row = btn.closest('.pc-row');
+  const fd = new FormData(); fd.append('action', 'add'); fd.append('dimension', row.closest('.pc-group').dataset.dim);
+  fd.append('name', row.querySelector('input[type=text]').value);
+  typesOf(row).forEach(t => fd.append('types', t));
+  if(await post(fd)) location.reload();
+}
+</script>
+{% endblock %}
