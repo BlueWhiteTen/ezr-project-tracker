@@ -16,7 +16,7 @@ from ..models import Project, ProjectLog, Customer, Comment, Message, Notificati
 from ..forms import RegisterForm, ProjectForm
 from .utils import check_upload
 from ..models import BulkPhoto
-from .photo_tags import common_tag_ids, tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
+from .photo_tags import page_links, common_tag_ids, tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -312,7 +312,8 @@ def photo_library(request):
     sel = selected_filters(request.GET)
     quote_photo_count = QuotePhoto.objects.count()
     ctx = {'query': q, 'quote_photo_count': quote_photo_count, 'sel': sel, 'tag_data': tag_data(),
-           'bulk_count': BulkPhoto.objects.count()}
+           'bulk_count': BulkPhoto.objects.filter(kind='bulk').count(),
+           'various_count': BulkPhoto.objects.filter(kind='various').count()}
 
     if sel:
         LIMIT = 300
@@ -333,7 +334,8 @@ def photo_library(request):
             rows.append({'photo': p, 'label': proj.project_name or proj.customer or f'Project {proj.pk}', 'sub': proj.customer or '',
                          'link': f'/photo-library/{proj.pk}/'})
         for p in tag_lines(list(bp[:LIMIT])):
-            rows.append({'photo': p, 'label': 'Bulk Photos', 'sub': p.folder, 'link': '/bulk-photos/'})
+            rows.append({'photo': p, 'label': 'Various photos' if p.kind == 'various' else 'Bulk Photos', 'sub': p.folder,
+                         'link': '/various-photos/' if p.kind == 'various' else '/bulk-photos/'})
         ctx.update({'results': rows, 'result_total': rp_total + bp_total, 'result_shown': len(rows),
                     'limit': LIMIT})
         return render(request, 'projects/photo_library.html', ctx)
@@ -369,6 +371,18 @@ def photo_library(request):
             'common_ids': ','.join(str(c.pk) for c in common_cats),
         })
     folders.sort(key=lambda f: _natural_key(f['project'].project_name))
+    # 40 project folders per page
+    FOLDERS_PER_PAGE = 40
+    total_folders = len(folders)
+    pages = max(1, -(-total_folders // FOLDERS_PER_PAGE))
+    try:
+        page = min(pages, max(1, int(request.GET.get('page', 1))))
+    except ValueError:
+        page = 1
+    folders = folders[(page - 1) * FOLDERS_PER_PAGE: page * FOLDERS_PER_PAGE]
+    keep = request.GET.copy(); keep.pop('page', None)
+    ctx.update({'page': page, 'pages': pages, 'page_links': page_links(page, pages), 'has_prev': page > 1,
+                'has_next': page < pages, 'qs_keep': keep.urlencode(), 'total_folders': total_folders})
     ctx['folders'] = folders
     return render(request, 'projects/photo_library.html', ctx)
 

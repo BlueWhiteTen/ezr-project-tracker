@@ -2,7 +2,8 @@
 <style>
 .app-nav{display:none;align-items:center;gap:.3rem;}
 @media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay){.app-nav{display:inline-flex;}}
-.app-nav button{background:rgba(127,127,127,.18);color:inherit;border:1px solid rgba(127,127,127,.35);border-radius:6px;height:30px;min-width:34px;padding:0 .6rem;font-size:.85rem;font-weight:600;cursor:pointer;font-family:inherit;line-height:1;}
-.app-nav button:hover{background:var(--acc,#d97706);color:#fff;border-color:var(--acc,#d97706);}
+.app-nav button{background:var(--surf2,#eee);color:var(--txt,#222);border:1px solid var(--bdr2,#ccc);border-radius:6px;height:30px;min-width:34px;padding:0 .6rem;font-size:.85rem;font-weight:600;cursor:pointer;font-family:inherit;line-height:1;}
+.top-nav .app-nav button{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.28);}
+.app-nav button:hover,.top-nav .app-nav button:hover{background:var(--acc,#d97706);color:#fff;border-color:var(--acc,#d97706);}
 </style>
 <span class="app-nav"><button type="button" title="Back" aria-label="Back" onclick="history.back()">&#9664; Back</button><button type="button" title="Refresh" aria-label="Refresh" onclick="location.reload()">&#10227; Refresh</button></span>

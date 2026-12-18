@@ -24,7 +24,8 @@
 <div style="display:flex;align-items:center;gap:.8rem;margin-bottom:.4rem;flex-wrap:wrap;">
   <a href="{% url 'photo_library' %}" class="btn btn-ghost btn-sm">← Photo Library</a>
   {% if is_bulk %}
-  {% if total_all %}<button type="button" class="btn btn-ghost btn-sm" onclick="showParts()">⬇ Download all</button>{% endif %}
+  {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in {{ kind_title|escapejs }}. Tick the tags to set.'}, '{{ folder_tag_ids }}')">🏷 Categorise folder</button>
+  <button type="button" class="btn btn-ghost btn-sm" onclick="showParts()">⬇ Download all</button>{% endif %}
   {% else %}
   <a href="{% url 'project_edit' project.pk %}" class="btn btn-ghost btn-sm">Open Project</a>
   {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in this folder. Tick the tags to set.'}, '{{ folder_tag_ids }}')">🏷 Categorise folder</button>{% endif %}
@@ -37,8 +38,8 @@
   {% if user.is_superuser %}<a href="{% url 'photo_categories' %}" class="btn btn-ghost btn-sm">⚙ Manage categories</a>{% endif %}
 </div>
 {% if is_bulk %}
-<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">📦 Bulk Photos</h1>
-<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">Photos uploaded in bulk that are not in a project yet. Categorise them here, then download them and add them to the right project folders.
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">{{ kind_icon }} {{ kind_title }}</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">{% if kind == 'various' %}A permanent folder for various photos. They stay here. Anyone can upload and categorise; only superusers can delete.{% else %}Photos uploaded in bulk that are not in a project yet. Categorise them here, then download them and add them to the right project folders.{% endif %}
   {{ total_all }} photo{{ total_all|pluralize }} in total{% if sel %} · {{ total }} match the filters{% endif %}.</p>
 
 <div class="up-box" id="up-box">
@@ -71,10 +72,11 @@
   <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise', ids: selectedIds()}, sharedTagsOf(selectedIds()))">🏷 Categorise</button>
   <button type="button" class="btn btn-ghost btn-sm" onclick="bulkDownload()">⬇ Download selected</button>
   {% if not is_bulk %}<button type="button" class="btn btn-ghost btn-sm" onclick="bulkCaption()">✎ Set caption</button>{% endif %}
-  <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="bulkDelete()">🗑 Delete</button>
+  {% if kind != 'various' or user.is_superuser %}<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="bulkDelete()">🗑 Delete</button>{% endif %}
   <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(false)">Clear</button>
 </div>
 
+{% if is_bulk %}{% include 'projects/_pager.html' %}{% endif %}
 {% if not photos %}
 <div style="text-align:center;color:var(--mut);padding:2rem 0;font-size:.9rem;">{% if sel %}No photos match those filters.{% elif is_bulk %}Nothing here yet - upload a folder above.{% else %}No photos.{% endif %}</div>
 {% endif %}
@@ -97,13 +99,7 @@
   </div>
   {% endfor %}
 </div>
-{% if is_bulk and pages > 1 %}
-<div class="pg-row">
-  {% if has_prev %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'-1' }}">← Previous</a>{% endif %}
-  <span>Page {{ page }} of {{ pages }}</span>
-  {% if has_next %}<a class="btn btn-ghost btn-sm" href="?{% if qs_keep %}{{ qs_keep }}&{% endif %}page={{ page|add:'1' }}">Next →</a>{% endif %}
-</div>
-{% endif %}
+{% if is_bulk %}{% include 'projects/_pager.html' %}{% endif %}
 
 {% include 'projects/_photo_tagmodal.html' %}
 <script>
@@ -120,7 +116,7 @@ async function deleteFolder(pk, name, count){
 
 <div class="tm-back" id="parts-back" onclick="if(event.target===this)this.style.display='none'">
   <div class="tm-box" style="width:min(420px,100%);">
-    <h3 style="margin:0 0 .4rem;font-size:1.1rem;">Download all Bulk Photos</h3>
+    <h3 style="margin:0 0 .4rem;font-size:1.1rem;">Download all {{ kind_title }}</h3>
     <p style="font-size:.82rem;color:var(--mut);margin:0 0 .6rem;">Split into parts so each download is a manageable size. The zips keep the original folder names.</p>
     <div id="parts-list" style="display:flex;flex-direction:column;gap:.4rem;font-size:.9rem;">Loading…</div>
     <div style="text-align:right;margin-top:.8rem;"><button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('parts-back').style.display='none'">Close</button></div>
@@ -131,6 +127,7 @@ async function deleteFolder(pk, name, count){
 <script>
 const CSRF = '{{ csrf_token }}';
 const BULK_URL = '{{ bulk_url }}';
+const BASE_URL = '{{ base_url|default:"/bulk-photos/" }}';
 const IS_BULK = {% if is_bulk %}true{% else %}false{% endif %};
 
 // ── Selection ───────────────────────────────────────────────────────────────
@@ -224,7 +221,7 @@ async function startUpload(fileList){
       for(let attempt = 0; attempt < 3 && !result; attempt++){
         try{
           const fd = new FormData(); fd.append('photo', f); fd.append('folder', folder);
-          const r = await fetch('/bulk-photos/upload/', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+          const r = await fetch(BASE_URL + 'upload/', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
           if(r.status === 413) { result = {ok:false, error:'too large for the server'}; break; }
           result = await r.json();
         }catch(e){ await new Promise(res => setTimeout(res, 1500)); }
@@ -245,9 +242,9 @@ async function showParts(){
   document.getElementById('parts-back').style.display = 'flex';
   const box = document.getElementById('parts-list');
   try{
-    const r = await fetch('/bulk-photos/parts/'); const d = await r.json();
+    const r = await fetch(BASE_URL + 'parts/'); const d = await r.json();
     if(!d.parts.length){ box.textContent = 'Nothing to download.'; return; }
-    box.innerHTML = d.parts.map(p => `<a class="btn btn-ghost btn-sm" href="/bulk-photos/zip/?part=${p.n}">⬇ Part ${p.n} of ${d.parts.length} — ${p.count} photos, ${p.mb || '<1'} MB</a>`).join('');
+    box.innerHTML = d.parts.map(p => `<a class="btn btn-ghost btn-sm" href="${BASE_URL}zip/?part=${p.n}">⬇ Part ${p.n} of ${d.parts.length} — ${p.count} photos, ${p.mb || '<1'} MB</a>`).join('');
   }catch(e){ box.textContent = 'Could not load the list. Please try again.'; }
 }
 window.addEventListener('beforeunload', e => { if(upBusy){ e.preventDefault(); e.returnValue = ''; } });

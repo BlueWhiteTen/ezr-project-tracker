@@ -529,6 +529,8 @@ class BulkPhoto(models.Model):
     uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     categories = models.ManyToManyField('PhotoCategory', blank=True, related_name='bulk_photos')
+    kind = models.CharField(max_length=10, default='bulk', db_index=True,
+                            help_text="'bulk' = waiting to be sorted; 'various' = permanent Various photos folder")
 
     class Meta:
         ordering = ['folder', 'file_original_name', 'pk']

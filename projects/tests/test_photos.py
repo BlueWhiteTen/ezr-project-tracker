@@ -376,3 +376,57 @@ class DeleteFolderAndAppNavTests(PhotoBase):
     def test_app_back_and_refresh_buttons_are_on_pages_and_widgets(self):
         for url in ('/', '/chat-widget/', '/todo-widget/'):
             self.assertContains(self.client.get(url), 'app-nav', msg_prefix=url)
+
+
+class VariousAndPagingTests(PhotoBase):
+    def upload(self, url, name='v.jpg'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return self.client.post(url, {'photo': SimpleUploadedFile(name, jpeg_bytes(), content_type='image/jpeg'), 'folder': 'Site A'})
+
+    def test_various_is_separate_from_bulk(self):
+        from projects.models import BulkPhoto
+        self.assertTrue(self.upload('/various-photos/upload/').json()['ok'])
+        self.assertTrue(self.upload('/bulk-photos/upload/', 'b.jpg').json()['ok'])
+        self.assertEqual(BulkPhoto.objects.filter(kind='various').count(), 1)
+        self.assertEqual(BulkPhoto.objects.filter(kind='bulk').count(), 1)
+        self.assertEqual(self.upload('/various-photos/upload/').json().get('duplicate'), True)
+        r = self.client.get('/various-photos/')
+        self.assertContains(r, 'Various photos'); self.assertEqual(len(r.context['photos']), 1)
+        r = self.client.get('/bulk-photos/'); self.assertEqual(len(r.context['photos']), 1)
+        main = self.client.get('/photo-library/')
+        self.assertContains(main, 'href="/various-photos/"')
+        self.assertEqual(main.context['various_count'], 1); self.assertEqual(main.context['bulk_count'], 1)
+        parts = self.client.get('/various-photos/parts/').json()['parts']
+        self.assertEqual(sum(p['count'] for p in parts), 1)
+
+    def test_various_categorise_all_and_delete_rights(self):
+        from projects.models import BulkPhoto
+        self.upload('/various-photos/upload/', 'a.jpg'); self.upload('/various-photos/upload/', 'b.jpg')
+        tl = cat('type', 'Trimline')
+        r = self.client.post('/various-photos/action/', {'action': 'categorise_all', 'cats': [tl.pk], 'initial': []})
+        self.assertEqual(r.json()['count'], 2)
+        self.assertEqual(BulkPhoto.objects.filter(kind='various', categories=tl).count(), 2)
+        ids = list(BulkPhoto.objects.filter(kind='various').values_list('pk', flat=True))
+        User.objects.create_user('plain4', password='x'); self.client.login(username='plain4', password='x')
+        self.assertEqual(self.client.post('/various-photos/action/', {'action': 'delete', 'ids': ids}).status_code, 403)
+        self.assertTrue(self.upload('/various-photos/upload/', 'c.jpg').json()['ok'])       # anyone may upload
+        self.assertNotContains(self.client.get('/various-photos/'), 'onclick="bulkDelete()"')
+        self.client.login(username='p1', password='x')
+        self.assertEqual(self.client.post('/various-photos/action/', {'action': 'delete', 'ids': ids}).json()['count'], 2)
+
+    def test_main_library_pages_of_40_and_page_numbers(self):
+        for i in range(45):
+            pr = Project.objects.create(customer=f'Cust {i:02d}', project_name=f'Proj {i:02d}')
+            rep = InstallationReport.objects.create(project=pr)
+            ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.client.get('/photo-library/')
+        self.assertEqual(len(r.context['folders']), 40)           # 46 folders incl. the setUp one -> 40 on page 1
+        self.assertEqual(r.context['pages'], 2)
+        self.assertContains(r, 'page=2')
+        r2 = self.client.get('/photo-library/?page=2'); self.assertEqual(len(r2.context['folders']), 6)
+        self.assertEqual(self.client.get('/photo-library/?page=99').context['page'], 2)   # out of range is clamped
+
+    def test_page_links_helper(self):
+        from projects.views.photo_tags import page_links
+        self.assertEqual(page_links(1, 3), [1, 2, 3])
+        self.assertEqual(page_links(10, 20), [1, None, 8, 9, 10, 11, 12, None, 20])

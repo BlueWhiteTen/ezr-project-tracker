@@ -134,15 +134,34 @@ def parse_ids(values):
 
 # ── Bulk Photos folder ───────────────────────────────────────────────────────────
 
-def _bulk_qs():
-    return BulkPhoto.objects.defer('file_data').prefetch_related('categories')
+KINDS = {
+    'bulk':    {'title': 'Bulk Photos',    'icon': '📦', 'base': '/bulk-photos/'},
+    'various': {'title': 'Various photos', 'icon': '🖼', 'base': '/various-photos/'},
+}
+
+
+def page_links(page, pages):
+    """[1, None, 4, 5, 6, None, 20] - None is an ellipsis."""
+    keep = sorted({1, pages} | {n for n in range(page - 2, page + 3) if 1 <= n <= pages})
+    out, prev = [], 0
+    for n in keep:
+        if prev and n - prev > 1:
+            out.append(None)
+        out.append(n)
+        prev = n
+    return out
+
+
+def _bulk_qs(kind='bulk'):
+    return BulkPhoto.objects.filter(kind=kind).defer('file_data').prefetch_related('categories')
 
 
 @login_required
-def bulk_photos(request):
+def bulk_photos(request, kind='bulk'):
+    info = KINDS[kind]
     sel = selected_filters(request.GET)
-    qs = filter_photos(_bulk_qs(), sel).order_by('folder', 'file_original_name', 'pk')
-    total_all = BulkPhoto.objects.count()
+    qs = filter_photos(_bulk_qs(kind), sel).order_by('folder', 'file_original_name', 'pk')
+    total_all = BulkPhoto.objects.filter(kind=kind).count()
     total = qs.count()
     try:
         page = max(1, int(request.GET.get('page', 1)))
@@ -153,19 +172,21 @@ def bulk_photos(request):
     params = request.GET.copy()
     params.pop('page', None)
     return render(request, 'projects/photo_library_project.html', {
-        'is_bulk': True,
-        'page_title': 'Bulk Photos',
+        'is_bulk': True, 'kind': kind, 'kind_title': info['title'], 'kind_icon': info['icon'], 'base_url': info['base'],
+        'page_title': info['title'],
+        'page_links': page_links(page, pages),
+        'folder_tag_ids': ','.join(str(i) for i in common_tag_ids(BulkPhoto.objects.filter(kind=kind))),
         'photos': photos, 'sel': sel, 'tag_data': tag_data(),
         'total': total, 'total_all': total_all, 'page': page, 'pages': pages,
         'has_prev': page > 1, 'has_next': page < pages,
         'qs_keep': params.urlencode(),
-        'bulk_url': '/bulk-photos/action/',
+        'bulk_url': info['base'] + 'action/',
     })
 
 
 @login_required
 @require_POST
-def bulk_photo_upload(request):
+def bulk_photo_upload(request, kind='bulk'):
     """One photo per request (the page sends a whole folder one file at a time)."""
     f = request.FILES.get('photo')
     if not f:
@@ -179,11 +200,11 @@ def bulk_photo_upload(request):
     if err:
         return JsonResponse({'ok': False, 'error': err})
     folder = (request.POST.get('folder') or '').strip().strip('/\\')[:500]
-    if BulkPhoto.objects.filter(folder=folder, file_original_name=name[:200], file_size=f.size).exists():
+    if BulkPhoto.objects.filter(kind=kind, folder=folder, file_original_name=name[:200], file_size=f.size).exists():
         return JsonResponse({'ok': True, 'duplicate': True})       # already uploaded (e.g. a resumed upload)
     BulkPhoto.objects.create(
         file_data=f.read(), file_mime=mime or 'image/jpeg', file_original_name=name[:200],
-        folder=folder, file_size=f.size, uploaded_by=request.user,
+        folder=folder, file_size=f.size, uploaded_by=request.user, kind=kind,
     )
     return JsonResponse({'ok': True})
 
@@ -238,10 +259,10 @@ def _zip_bulk(photo_ids, zip_name):
     return FileResponse(tmp, as_attachment=True, filename=f'{safe}.zip', content_type='application/zip')
 
 
-def _zip_parts():
-    """Split every bulk photo into download parts of about 250 MB so no single request runs long."""
+def _zip_parts(kind='bulk'):
+    """Split every photo of this folder into download parts of about 250 MB so no single request runs long."""
     parts, cur, size = [], [], 0
-    for pk, sz in BulkPhoto.objects.order_by('folder', 'file_original_name', 'pk').values_list('pk', 'file_size'):
+    for pk, sz in BulkPhoto.objects.filter(kind=kind).order_by('folder', 'file_original_name', 'pk').values_list('pk', 'file_size'):
         if cur and size + sz > ZIP_PART_BYTES:
             parts.append((cur, size)); cur, size = [], 0
         cur.append(pk); size += sz
@@ -251,31 +272,37 @@ def _zip_parts():
 
 
 @login_required
-def bulk_photos_parts(request):
-    parts = _zip_parts()
+def bulk_photos_parts(request, kind='bulk'):
+    parts = _zip_parts(kind)
     return JsonResponse({'parts': [{'n': i + 1, 'count': len(ids), 'mb': round(sz / 1048576)} for i, (ids, sz) in enumerate(parts)]})
 
 
 @login_required
-def bulk_photos_zip(request):
-    parts = _zip_parts()
+def bulk_photos_zip(request, kind='bulk'):
+    parts = _zip_parts(kind)
     try:
         n = int(request.GET.get('part', 1))
     except ValueError:
         n = 1
     if not parts or not (1 <= n <= len(parts)):
         return HttpResponse('Nothing to download', status=404)
-    label = f'Bulk photos - part {n} of {len(parts)}'
+    label = f"{KINDS[kind]['title']} - part {n} of {len(parts)}"
     return _zip_bulk(parts[n - 1][0], label)
 
 
 @login_required
 @require_POST
-def bulk_photos_action(request):
-    """download | delete | categorise for selected Bulk Photos."""
+def bulk_photos_action(request, kind='bulk'):
+    """download | delete | categorise | categorise_all for Bulk Photos / Various photos."""
     action = request.POST.get('action', '')
+    if action == 'categorise_all':
+        n = apply_categories(BulkPhoto.objects.filter(kind=kind), request.POST.get('mode', 'sync'),
+                             parse_ids(request.POST.getlist('cats')), parse_ids(request.POST.getlist('initial')))
+        return JsonResponse({'ok': True, 'count': n})
     ids = parse_ids(request.POST.getlist('ids'))
-    qs = BulkPhoto.objects.filter(pk__in=ids)
+    qs = BulkPhoto.objects.filter(pk__in=ids, kind=kind)
+    if action == 'delete' and kind == 'various' and not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Only superusers can delete from Various photos'}, status=403)
     if not ids or not qs.exists():
         return JsonResponse({'ok': False, 'error': 'No photos selected'}, status=400)
     if action == 'download':

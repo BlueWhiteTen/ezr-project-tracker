@@ -19,16 +19,25 @@
 .res-body a{font-weight:600;font-size:.8rem;color:var(--txt);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .res-tags{color:var(--acc);font-weight:600;margin-top:2px;}
 .folder-item{position:relative;}
-.folder-tagbtn{position:absolute;top:8px;left:8px;z-index:3;background:rgba(255,255,255,.95);color:var(--txt);border:1px solid var(--bdr);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
-.folder-delbtn{position:absolute;top:8px;right:8px;z-index:3;background:rgba(255,255,255,.95);color:#b91c1c;border:1px solid #fecaca;border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
-.folder-delbtn:hover{background:#b91c1c;color:#fff;border-color:#b91c1c;}
-.folder-tagbtn:hover{background:var(--acc);color:#fff;border-color:var(--acc);}
+.folder-tagbtn{position:absolute;top:8px;left:8px;z-index:3;background:var(--surf);color:var(--txt);border:1px solid var(--bdr2);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
+.folder-delbtn{position:absolute;top:38px;left:8px;z-index:3;background:var(--surf);color:var(--red);border:1px solid var(--red);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
+.folder-delbtn:hover{background:var(--red);color:var(--surf);border-color:var(--red);}
+.folder-tagbtn:hover{background:var(--acc-bg);color:var(--acc);border-color:var(--acc);}
 .folder-tags{font-size:.72rem;color:var(--acc);font-weight:600;margin-top:3px;}
 .lib-empty{color:var(--mut2);font-size:.9rem;padding:2rem 0;text-align:center;}
 {% endblock %}
 {% block content %}
 <h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.4rem;">📷 Photo Library</h1>
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">As-built photos from installation reports, one folder per project.</p>
+
+<a href="{% url 'various_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--acc-bdr,var(--bdr));border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+  <div style="font-size:1.6rem;">🖼</div>
+  <div style="flex:1;">
+    <div style="font-weight:600;font-size:.95rem;">Various photos</div>
+    <div style="font-size:.78rem;color:var(--mut);">{{ various_count }} photo{{ various_count|pluralize }} · a permanent folder for photos that do not belong to a project</div>
+  </div>
+  <div style="color:var(--mut2);">→</div>
+</a>
 
 <a href="{% url 'quote_photos_list' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
   <div style="font-size:1.6rem;">🗂</div>
@@ -53,7 +62,7 @@
 <div style="margin-bottom:1rem;">
   <a href="{% url 'photo_library_latest' %}" class="btn btn-ghost btn-sm">🕒 Latest uploads</a>
   {% if user.is_superuser %}<a href="{% url 'photo_categories' %}" class="btn btn-ghost btn-sm">⚙ Manage categories</a>{% endif %}
-  <span style="color:var(--mut);font-size:.8rem;margin-left:.6rem;">Folders sorted by project name A–Z</span>
+  <span style="color:var(--mut);font-size:.8rem;margin-left:.6rem;">Folders sorted by project name A–Z · 40 per page{% if pages > 1 %} · page {{ page }} of {{ pages }}{% endif %}</span>
 </div>
 
 <form class="lib-search" method="get">
@@ -102,6 +111,7 @@
   </div>
   {% endfor %}
 </div>
+{% include 'projects/_pager.html' %}
 {% include 'projects/_photo_tagmodal.html' %}
 <script>
 async function deleteFolder(pk, name, count){
