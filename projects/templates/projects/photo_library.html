@@ -18,6 +18,10 @@
 .res-body{padding:.5rem .7rem;font-size:.74rem;color:var(--mut);}
 .res-body a{font-weight:600;font-size:.8rem;color:var(--txt);text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .res-tags{color:var(--acc);font-weight:600;margin-top:2px;}
+.folder-item{position:relative;}
+.folder-tagbtn{position:absolute;top:8px;left:8px;z-index:3;background:rgba(255,255,255,.95);color:var(--txt);border:1px solid var(--bdr);border-radius:99px;font-size:.72rem;font-weight:600;padding:3px 10px;cursor:pointer;font-family:inherit;box-shadow:var(--shadow);}
+.folder-tagbtn:hover{background:var(--acc);color:#fff;border-color:var(--acc);}
+.folder-tags{font-size:.72rem;color:var(--acc);font-weight:600;margin-top:3px;}
 .lib-empty{color:var(--mut2);font-size:.9rem;padding:2rem 0;text-align:center;}
 {% endblock %}
 {% block content %}
@@ -75,6 +79,8 @@
 {% elif folders %}
 <div class="folder-grid">
   {% for f in folders %}
+  <div class="folder-item">
+  <button type="button" class="folder-tagbtn" onclick="openTagModal({url: '/photo-library/{{ f.project.pk }}/bulk/', action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ f.count }} photo{{ f.count|pluralize }} in “{{ f.project.project_name|escapejs }}”. Choose what to do, then tick the tags.'}, null)">🏷 Categorise folder</button>
   <a href="{% url 'photo_library_project' f.project.pk %}" class="folder-card">
     <div class="folder-cover">
       <img src="{% url 'report_photo_thumb' f.cover.pk %}?s=500" loading="lazy" alt="{{ f.project.project_name }}">
@@ -87,10 +93,13 @@
         {% if f.project.project_number %}Ref {{ f.project.project_number }}{% if f.project.sales_order %} · SO {{ f.project.sales_order }}{% endif %}{% elif f.project.sales_order %}SO {{ f.project.sales_order }}{% endif %}
       </div>
       <div class="folder-meta">Uploaded {{ f.updated_at|date:"d M Y" }}</div>
+      {% if f.tag_text %}<div class="folder-tags">{{ f.tag_text }}</div>{% endif %}
     </div>
   </a>
+  </div>
   {% endfor %}
 </div>
+{% include 'projects/_photo_tagmodal.html' %}
 {% else %}
 <div class="lib-empty">
   {% if query %}No projects found for "{{ query }}".{% else %}No installation photos uploaded yet.{% endif %}

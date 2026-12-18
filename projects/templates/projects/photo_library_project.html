@@ -14,14 +14,6 @@
 .bulk-count{font-weight:600;font-size:.9rem;margin-right:auto;}
 .gal-tags{font-size:.72rem;color:var(--acc);font-weight:600;padding:0 .7rem .1rem;min-height:1.1rem;}
 .gal-folder{font-size:.68rem;color:var(--mut2);padding:0 .7rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.tm-back{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:none;align-items:center;justify-content:center;padding:1rem;}
-.tm-box{background:var(--surf);color:var(--txt);border-radius:var(--rad-lg);box-shadow:var(--shadow-md);width:min(560px,100%);max-height:90vh;overflow:auto;padding:1.2rem 1.3rem;}
-.tm-sec{margin:.8rem 0;}
-.tm-sec b{display:block;font-size:.8rem;color:var(--mut);margin-bottom:.3rem;text-transform:uppercase;letter-spacing:.04em;}
-.tm-chips{display:flex;flex-wrap:wrap;gap:.4rem;}
-.tm-chips label{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--bdr);border-radius:99px;padding:.3rem .75rem;font-size:.84rem;cursor:pointer;background:var(--surf2);}
-.tm-chips label.on{border-color:var(--acc);background:var(--acc-bg);font-weight:600;}
-.tm-chips input{accent-color:var(--acc);}
 .up-box{background:var(--surf);border:2px dashed var(--bdr);border-radius:var(--rad-lg);padding:1rem 1.2rem;margin-bottom:1.1rem;}
 .up-bar{height:10px;background:var(--surf2);border-radius:99px;overflow:hidden;margin:.6rem 0 .3rem;}
 .up-bar div{height:100%;width:0;background:var(--acc);transition:width .2s;}
@@ -35,6 +27,7 @@
   {% if total_all %}<button type="button" class="btn btn-ghost btn-sm" onclick="showParts()">⬇ Download all</button>{% endif %}
   {% else %}
   <a href="{% url 'project_edit' project.pk %}" class="btn btn-ghost btn-sm">Open Project</a>
+  {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in this folder. Choose what to do, then tick the tags.'}, null)">🏷 Categorise folder</button>{% endif %}
   {% if photos %}
   <a href="{% url 'photo_library_project_zip' project.pk %}" class="btn btn-ghost btn-sm">⬇ Download all (zip)</a>
   {% endif %}
@@ -71,12 +64,10 @@
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">{{ total_all }} photo{{ total_all|pluralize }}{% if sel %} · {{ total }} match the filters{% endif %} · sorted by file name A–Z</p>
 {% endif %}
 
-{% include 'projects/_photo_filters.html' %}
-
 <div class="bulk-bar" id="bulk-bar">
   <span class="bulk-count" id="bulk-count">0 selected</span>
   <button type="button" class="btn btn-ghost btn-sm" onclick="selectAll(true)">Select all</button>
-  <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal(selectedIds(), null)">🏷 Categorise</button>
+  <button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise', ids: selectedIds()}, null)">🏷 Categorise</button>
   <button type="button" class="btn btn-ghost btn-sm" onclick="bulkDownload()">⬇ Download selected</button>
   {% if not is_bulk %}<button type="button" class="btn btn-ghost btn-sm" onclick="bulkCaption()">✎ Set caption</button>{% endif %}
   <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="bulkDelete()">🗑 Delete</button>
@@ -98,7 +89,7 @@
     <div class="gal-actions">
       <span class="gal-caption" data-caption>{% if is_bulk %}{{ p.uploaded_at|date:"j M Y" }}{% else %}{{ p.caption|default:"—" }} · {{ p.uploaded_at|date:"j M Y" }}{% endif %}</span>
       <span style="display:flex;gap:.3rem;">
-        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;" title="Categorise this photo" onclick="openTagModal([{{ p.pk }}], '{{ p.tag_ids }}')">🏷</button>
+        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;" title="Categorise this photo" onclick="openTagModal({url: BULK_URL, action: 'categorise', ids: [{{ p.pk }}]}, '{{ p.tag_ids }}')">🏷</button>
         <a href="{{ p.file_url }}" download class="btn btn-ghost btn-sm" style="padding:2px 8px;">⬇</a>
       </span>
     </div>
@@ -113,26 +104,7 @@
 </div>
 {% endif %}
 
-<div class="tm-back" id="tm-back" onclick="if(event.target===this)closeTagModal()">
-  <div class="tm-box">
-    <h3 style="margin:0 0 .2rem;font-size:1.1rem;" id="tm-title">Categorise photos</h3>
-    <div style="font-size:.8rem;color:var(--mut);" id="tm-sub"></div>
-    <div class="tm-sec" id="tm-modes">
-      <b>What to do</b>
-      <div class="tm-chips">
-        <label class="on"><input type="radio" name="tm-mode" value="add" checked> Add these tags</label>
-        <label><input type="radio" name="tm-mode" value="replace"> Replace all tags with these</label>
-        <label><input type="radio" name="tm-mode" value="remove"> Remove these tags</label>
-      </div>
-    </div>
-    <div class="tm-sec"><b>Type</b><div class="tm-chips" id="tm-types"></div></div>
-    <div id="tm-subs"></div>
-    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem;">
-      <button type="button" class="btn btn-ghost btn-sm" onclick="closeTagModal()">Cancel</button>
-      <button type="button" class="btn btn-primary btn-sm" id="tm-apply" onclick="applyTags()">Apply</button>
-    </div>
-  </div>
-</div>
+{% include 'projects/_photo_tagmodal.html' %}
 
 <div class="tm-back" id="parts-back" onclick="if(event.target===this)this.style.display='none'">
   <div class="tm-box" style="width:min(420px,100%);">
@@ -199,73 +171,6 @@ async function bulkDelete(){
   if(d.ok) location.reload();
 }
 
-
-// ── Categorise (single photo or the selected photos) ─────────────────────────
-const TAGS = JSON.parse(document.getElementById('tag-data').textContent);
-let tmPhotoIds = [], tmChosen = new Set(), tmSingle = false;
-function openTagModal(ids, currentCsv){
-  if(!ids.length) return;
-  tmPhotoIds = ids.map(String);
-  tmSingle = currentCsv !== null;
-  tmChosen = new Set((currentCsv || '').split(',').filter(Boolean).map(Number));
-  document.getElementById('tm-title').textContent = tmSingle ? 'Categorise this photo' : `Categorise ${ids.length} photo${ids.length>1?'s':''}`;
-  document.getElementById('tm-sub').textContent = tmSingle ? 'Tick everything that applies. Saving replaces this photo\'s tags.' : 'Choose what to do, then tick the tags.';
-  document.getElementById('tm-modes').style.display = tmSingle ? 'none' : '';
-  if(tmSingle) document.querySelector('input[name="tm-mode"][value="replace"]').checked = true;
-  else document.querySelector('input[name="tm-mode"][value="add"]').checked = true;
-  syncModeChips();
-  renderTagModal();
-  document.getElementById('tm-back').style.display = 'flex';
-}
-function closeTagModal(){ document.getElementById('tm-back').style.display = 'none'; }
-function syncModeChips(){
-  document.querySelectorAll('#tm-modes label').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
-}
-document.querySelectorAll('input[name="tm-mode"]').forEach(r => r.addEventListener('change', syncModeChips));
-function chip(id, name, checked, onchange){
-  const l = document.createElement('label'); if(checked) l.className = 'on';
-  const i = document.createElement('input'); i.type = 'checkbox'; i.checked = checked;
-  i.addEventListener('change', () => { onchange(i.checked); renderTagModal(); });
-  l.appendChild(i); l.appendChild(document.createTextNode(name)); return l;
-}
-function renderTagModal(){
-  const typeBox = document.getElementById('tm-types'); typeBox.innerHTML = '';
-  TAGS.types.forEach(t => typeBox.appendChild(chip(t.id, t.name, tmChosen.has(t.id), on => on ? tmChosen.add(t.id) : tmChosen.delete(t.id))));
-  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
-  const subs = document.getElementById('tm-subs'); subs.innerHTML = '';
-  if(!chosenTypes.length){
-    subs.innerHTML = '<div style="font-size:.82rem;color:var(--mut);">Tick a type to see its choices (colour, decking, operation, application).</div>';
-    return;
-  }
-  TAGS.dims.forEach(d => {
-    const opts = TAGS.options.filter(o => o.dim === d.key && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t))));
-    if(!opts.length) return;
-    const sec = document.createElement('div'); sec.className = 'tm-sec';
-    sec.innerHTML = `<b>${d.label}</b>`;
-    const row = document.createElement('div'); row.className = 'tm-chips';
-    opts.forEach(o => row.appendChild(chip(o.id, o.name, tmChosen.has(o.id), on => on ? tmChosen.add(o.id) : tmChosen.delete(o.id))));
-    sec.appendChild(row); subs.appendChild(sec);
-  });
-}
-async function applyTags(){
-  const chosenTypes = TAGS.types.filter(t => tmChosen.has(t.id)).map(t => t.id);
-  const visibleOpts = TAGS.options.filter(o => tmChosen.has(o.id) && (o.types.length === 0 || o.types.some(t => chosenTypes.includes(t)))).map(o => o.id);
-  const cats = chosenTypes.concat(visibleOpts);
-  const mode = document.querySelector('input[name="tm-mode"]:checked').value;
-  if(!cats.length && mode !== 'replace'){ alert('Tick at least one tag first.'); return; }
-  if(!cats.length && mode === 'replace' && !confirm('No tags ticked - this will clear all tags from the photo(s). Continue?')) return;
-  const btn = document.getElementById('tm-apply'); btn.disabled = true;
-  const fd = new FormData();
-  fd.append('action', 'categorise'); fd.append('mode', mode);
-  tmPhotoIds.forEach(i => fd.append('ids', i));
-  cats.forEach(c => fd.append('cats', c));
-  try{
-    const r = await fetch(BULK_URL, {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
-    const d = await r.json().catch(() => ({ok:false}));
-    if(d.ok) location.reload(); else { alert(d.error || 'That did not work. Please try again.'); btn.disabled = false; }
-  }catch(e){ alert('Could not reach the server. Please try again.'); btn.disabled = false; }
-}
-document.addEventListener('keydown', e => { if(e.key === 'Escape') closeTagModal(); });
 
 // ── Bulk Photos: upload a folder one photo at a time, and download in parts ──
 const UP_EXT = ['jpg','jpeg','png','gif','webp','heic','heif','bmp','tif','tiff'];

@@ -11,11 +11,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from ..models import BulkPhoto, PhotoCategory, ReportPhoto
+from ..models import BulkPhoto, PhotoCategory, PhotoGroup, ReportPhoto
 from .utils import check_upload
 
-DIMENSIONS = [(k, label) for k, label in PhotoCategory.DIMENSIONS]
-SUB_DIMENSIONS = [(k, label) for k, label in DIMENSIONS if k != 'type']
+RESERVED_KEYS = {'q', 'page', 'part', 'ids', 'type'}
 IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'bmp', 'tif', 'tiff'}
 PAGE_SIZE = 60
 ZIP_PART_BYTES = 250 * 1024 * 1024
@@ -23,16 +22,28 @@ ZIP_PART_BYTES = 250 * 1024 * 1024
 
 # ── Category data used by every photo page ───────────────────────────────────────
 
+def groups():
+    """[(key, label, is_type)] in display order: Type first, then the other filters."""
+    rows = list(PhotoGroup.objects.all())
+    rows.sort(key=lambda g: (not g.is_type, g.sort_order, g.pk))
+    return [(g.key, g.label, g.is_type) for g in rows]
+
+
 def tag_data():
     """The choices as plain data for the pages' scripts: types, and options with the types they apply to."""
+    gs = groups()
     cats = list(PhotoCategory.objects.prefetch_related('types'))
-    types = [{'id': c.pk, 'name': c.name} for c in cats if c.dimension == 'type']
+    type_keys = {k for k, _, is_type in gs if is_type}
+    types = [{'id': c.pk, 'name': c.name} for c in cats if c.dimension in type_keys]
+    sub_keys = [k for k, _, is_type in gs if not is_type]
     options = [
         {'id': c.pk, 'name': c.name, 'dim': c.dimension, 'types': [t.pk for t in c.types.all()]}
-        for c in cats if c.dimension != 'type'
+        for c in cats if c.dimension in sub_keys
     ]
+    labels = {k: label for k, label, is_type in gs}
     return {
-        'dims': [{'key': k, 'label': label} for k, label in SUB_DIMENSIONS],
+        'dims': [{'key': k, 'label': labels[k]} for k in sub_keys],
+        'type_label': next((label for k, label, is_type in gs if is_type), 'Type'),
         'types': types, 'options': options,
     }
 
@@ -40,7 +51,7 @@ def tag_data():
 def selected_filters(params):
     """{'type': 3, 'colour': 7, ...} from ?type=&colour=... (only ids that exist)."""
     sel = {}
-    for key, _ in DIMENSIONS:
+    for key, _, _ in groups():
         v = params.get(key, '')
         if str(v).isdigit():
             sel[key] = int(v)
@@ -58,8 +69,9 @@ def filter_photos(qs, sel):
 
 def tag_lines(photos):
     """Attach .tag_text (e.g. 'Trimline · Blue · Chipboard') and .tag_ids to each photo."""
+    order = {k: i for i, (k, _, _) in enumerate(groups())}
     for p in photos:
-        cats = sorted(p.categories.all(), key=lambda c: ([d for d, _ in DIMENSIONS].index(c.dimension), c.sort_order))
+        cats = sorted(p.categories.all(), key=lambda c: (order.get(c.dimension, 99), c.sort_order))
         p.tag_text = ' · '.join(c.name for c in cats)
         p.tag_ids = ','.join(str(c.pk) for c in cats)
     return photos
@@ -255,19 +267,32 @@ def bulk_photos_action(request):
 
 # ── Settings page (superusers) ───────────────────────────────────────────────────
 
+def _unique_key(label):
+    import re as _re
+    base = 'x_' + (_re.sub(r'[^a-z0-9]+', '_', label.lower()).strip('_')[:14] or 'cat')
+    key, i = base, 1
+    while key in RESERVED_KEYS or PhotoGroup.objects.filter(key=key).exists():
+        i += 1
+        key = f'{base}{i}'
+    return key
+
+
 @login_required
 def photo_categories_settings(request):
     if not request.user.is_superuser:
         return redirect('photo_library')
     cats = list(PhotoCategory.objects.prefetch_related('types'))
-    types = [c for c in cats if c.dimension == 'type']
-    groups = []
-    for key, label in DIMENSIONS:
-        rows = [c for c in cats if c.dimension == key]
+    gs = list(PhotoGroup.objects.all())
+    gs.sort(key=lambda g: (not g.is_type, g.sort_order, g.pk))
+    type_keys = {g.key for g in gs if g.is_type}
+    types = [c for c in cats if c.dimension in type_keys]
+    out = []
+    for g in gs:
+        rows = [c for c in cats if c.dimension == g.key]
         for r in rows:
             r.type_ids = {t.pk for t in r.types.all()}
-        groups.append({'key': key, 'label': label, 'rows': rows})
-    return render(request, 'projects/photo_categories.html', {'groups': groups, 'types': types})
+        out.append({'group': g, 'key': g.key, 'label': g.label, 'is_type': g.is_type, 'rows': rows})
+    return render(request, 'projects/photo_categories.html', {'groups': out, 'types': types})
 
 
 @login_required
@@ -276,17 +301,48 @@ def photo_categories_save(request):
     if not request.user.is_superuser:
         return JsonResponse({'ok': False, 'error': 'Superusers only'}, status=403)
     action = request.POST.get('action', '')
-    dims = {k for k, _ in DIMENSIONS}
     name = (request.POST.get('name') or '').strip()[:100]
+
+    # ── whole categories (filters) ──
+    if action == 'add_group':
+        label = name[:60]
+        if not label:
+            return JsonResponse({'ok': False, 'error': 'Give the category a name'}, status=400)
+        if PhotoGroup.objects.filter(label__iexact=label).exists():
+            return JsonResponse({'ok': False, 'error': 'That category already exists'}, status=400)
+        nxt = (PhotoGroup.objects.order_by('-sort_order').values_list('sort_order', flat=True).first() or 0) + 1
+        PhotoGroup.objects.create(key=_unique_key(label), label=label, sort_order=nxt)
+        return JsonResponse({'ok': True})
+    if action in ('save_group', 'delete_group'):
+        g = get_object_or_404(PhotoGroup, key=request.POST.get('key', ''))
+        if action == 'delete_group':
+            if g.is_type:
+                return JsonResponse({'ok': False, 'error': 'The main category cannot be deleted'}, status=400)
+            PhotoCategory.objects.filter(dimension=g.key).delete()
+            g.delete()
+            return JsonResponse({'ok': True})
+        label = name[:60]
+        if not label:
+            return JsonResponse({'ok': False, 'error': 'Give the category a name'}, status=400)
+        if PhotoGroup.objects.filter(label__iexact=label).exclude(pk=g.pk).exists():
+            return JsonResponse({'ok': False, 'error': 'That category already exists'}, status=400)
+        g.label = label
+        order = request.POST.get('sort_order', '')
+        if order.isdigit() and not g.is_type:
+            g.sort_order = int(order)
+        g.save()
+        return JsonResponse({'ok': True})
+
+    # ── choices inside a category ──
     if action == 'add':
-        dim = request.POST.get('dimension', '')
-        if dim not in dims or not name:
+        g = PhotoGroup.objects.filter(key=request.POST.get('dimension', '')).first()
+        if not g or not name:
             return JsonResponse({'ok': False, 'error': 'Give it a name'}, status=400)
-        if PhotoCategory.objects.filter(dimension=dim, name__iexact=name).exists():
+        if PhotoCategory.objects.filter(dimension=g.key, name__iexact=name).exists():
             return JsonResponse({'ok': False, 'error': 'That choice already exists'}, status=400)
-        nxt = (PhotoCategory.objects.filter(dimension=dim).order_by('-sort_order').values_list('sort_order', flat=True).first() or 0) + 1
-        c = PhotoCategory.objects.create(dimension=dim, name=name, sort_order=nxt)
-        if dim != 'type':
+        nxt = (PhotoCategory.objects.filter(dimension=g.key).order_by('-sort_order').values_list('sort_order', flat=True).first() or 0) + 1
+        c = PhotoCategory.objects.create(dimension=g.key, name=name, sort_order=nxt)
+        if not g.is_type:
             c.types.set(PhotoCategory.objects.filter(pk__in=parse_ids(request.POST.getlist('types')), dimension='type'))
         return JsonResponse({'ok': True})
     c = get_object_or_404(PhotoCategory, pk=request.POST.get('id'))

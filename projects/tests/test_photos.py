@@ -194,3 +194,83 @@ class TodoTickTests(PhotoBase):
         self.assertFalse(tick(False)['is_done'])
         # no value still flips, for any older page that is still open
         self.assertTrue(self.client.post(f'/todo/{t.pk}/toggle/').json()['is_done'])
+
+
+class FolderAndGroupTests(PhotoBase):
+    def test_categorise_whole_folder(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        url = f'/photo-library/{self.project.pk}/bulk/'
+        r = self.client.post(url, {'action': 'categorise_all', 'mode': 'add', 'cats': [tl.pk, chip.pk]})
+        self.assertEqual(r.json()['count'], 2)
+        for p in (self.p1, self.p2):
+            self.assertEqual(set(p.categories.all()), {tl, chip})
+        # a photo with an extra tag keeps it on "add", loses it on "replace"
+        self.p1.categories.add(cat('colour', 'Blue'))
+        self.client.post(url, {'action': 'categorise_all', 'mode': 'add', 'cats': [tl.pk]})
+        self.assertEqual(self.p1.categories.count(), 3)
+        self.client.post(url, {'action': 'categorise_all', 'mode': 'replace', 'cats': [tl.pk]})
+        for p in (self.p1, self.p2):
+            self.assertEqual(list(p.categories.all()), [tl])
+
+    def test_folder_only_touches_its_own_project(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        foreign = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        self.client.post(f'/photo-library/{self.project.pk}/bulk/', {'action': 'categorise_all', 'mode': 'add', 'cats': [cat('type', 'Longspan').pk]})
+        self.assertEqual(foreign.categories.count(), 0)
+
+    def test_main_page_shows_common_tags_on_folder_card(self):
+        tl, chip = cat('type', 'Trimline'), cat('decking', 'Chipboard')
+        self.p1.categories.add(tl, chip); self.p2.categories.add(tl)
+        folder = self.client.get('/photo-library/').context['folders'][0]
+        self.assertEqual(folder['tag_text'], 'Trimline')          # only what every photo has
+        self.assertContains(self.client.get('/photo-library/'), 'Categorise folder')
+
+    def test_project_page_has_folder_button_but_no_filter_bar(self):
+        r = self.client.get(f'/photo-library/{self.project.pk}/')
+        self.assertContains(r, 'Categorise folder')
+        self.assertNotContains(r, 'id="pf-form"')
+        self.assertContains(self.client.get('/photo-library/'), 'Clear filters')
+
+    def test_add_rename_delete_a_category(self):
+        def save(**d):
+            return self.client.post('/photo-library/categories/save/', d).json()
+        self.assertTrue(save(action='add_group', name='Shelf depth')['ok'])
+        self.assertFalse(save(action='add_group', name='shelf depth')['ok'])        # duplicate
+        from projects.models import PhotoGroup
+        g = PhotoGroup.objects.get(label='Shelf depth')
+        self.assertTrue(g.key.startswith('x_')); self.assertFalse(g.is_type)
+        tl = cat('type', 'Trimline')
+        self.assertTrue(save(action='add', dimension=g.key, name='300mm', types=[tl.pk])['ok'])
+        opt = PhotoCategory.objects.get(dimension=g.key, name='300mm')
+        # it shows up as a filter and in the pop-up data, and filters photos
+        from projects.views.photo_tags import tag_data
+        self.assertIn(g.key, [d['key'] for d in tag_data()['dims']])
+        self.p1.categories.add(tl, opt)
+        r = self.client.get(f'/photo-library/?{g.key}={opt.pk}')
+        self.assertEqual(len(r.context['results']), 1)
+        # rename it, then delete it: choices and tags go with it
+        self.assertTrue(save(action='save_group', key=g.key, name='Depth', sort_order='9')['ok'])
+        g.refresh_from_db(); self.assertEqual((g.label, g.sort_order), ('Depth', 9))
+        self.assertTrue(save(action='delete_group', key=g.key)['ok'])
+        self.assertFalse(PhotoCategory.objects.filter(dimension=g.key).exists())
+        self.assertEqual(list(self.p1.categories.all()), [tl])
+
+    def test_main_category_can_be_renamed_not_deleted(self):
+        from projects.models import PhotoGroup
+        def save(**d):
+            return self.client.post('/photo-library/categories/save/', d)
+        self.assertTrue(save(action='save_group', key='type', name='Rack type').json()['ok'])
+        self.assertEqual(PhotoGroup.objects.get(key='type').label, 'Rack type')
+        self.assertEqual(save(action='delete_group', key='type').status_code, 400)
+        self.assertTrue(PhotoGroup.objects.filter(key='type').exists())
+        self.assertEqual(self.client.get('/photo-library/categories/').status_code, 200)
+        self.assertTrue(save(action='add', dimension='type', name='Mezzanine').json()['ok'])   # new main type
+
+    def test_ordinary_user_cannot_manage_categories(self):
+        User.objects.create_user('plain2', password='x')
+        self.client.login(username='plain2', password='x')
+        r = self.client.post('/photo-library/categories/save/', {'action': 'add_group', 'name': 'Hack'})
+        self.assertEqual(r.status_code, 403)
+        from projects.models import PhotoGroup
+        self.assertFalse(PhotoGroup.objects.filter(label='Hack').exists())

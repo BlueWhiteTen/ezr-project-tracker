@@ -461,18 +461,26 @@ class InstallationReport(models.Model):
         return f"Report — {self.project}"
 
 
+class PhotoGroup(models.Model):
+    """A filter on the photo library (Type, Upright colour, ...). 'type' is the main category the
+    others depend on; superusers can add and rename the rest."""
+    key        = models.CharField(max_length=20, unique=True)
+    label      = models.CharField(max_length=60)
+    sort_order = models.PositiveIntegerField(default=0)
+    is_type    = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['sort_order', 'pk']
+
+    def __str__(self):
+        return self.label
+
+
 class PhotoCategory(models.Model):
-    """One choice in the photo filters. dimension 'type' rows are the main categories
-    (Trimline, Longspan, ...); the other rows are sub-choices that become available for
-    the main categories listed in `types`."""
-    DIMENSIONS = [
-        ('type', 'Type'),
-        ('colour', 'Upright colour'),
-        ('decking', 'Decking material'),
-        ('operation', 'Operation'),
-        ('application', 'Application'),
-    ]
-    dimension  = models.CharField(max_length=20, choices=DIMENSIONS)
+    """One choice in a photo filter. Rows whose dimension is the 'type' group are the main categories
+    (Trimline, Longspan, ...); rows in other groups are sub-choices that become available for the
+    main categories listed in `types`. `dimension` holds the PhotoGroup key."""
+    dimension  = models.CharField(max_length=20)
     name       = models.CharField(max_length=100)
     sort_order = models.PositiveIntegerField(default=0)
     types      = models.ManyToManyField('self', symmetrical=False, blank=True, related_name='options',
@@ -483,7 +491,7 @@ class PhotoCategory(models.Model):
         unique_together = [('dimension', 'name')]
 
     def __str__(self):
-        return f'{self.get_dimension_display()}: {self.name}'
+        return f'{self.dimension}: {self.name}'
 
 
 class ReportPhoto(models.Model):

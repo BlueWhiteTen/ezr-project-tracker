@@ -16,7 +16,7 @@ from ..models import Project, ProjectLog, Customer, Comment, Message, Notificati
 from ..forms import RegisterForm, ProjectForm
 from .utils import check_upload
 from ..models import BulkPhoto
-from .photo_tags import tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids
+from .photo_tags import tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
 
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
@@ -341,7 +341,7 @@ def photo_library(request):
     reports = (InstallationReport.objects
                .filter(photos__isnull=False)
                .select_related('project')
-               .prefetch_related(Prefetch('photos', queryset=ReportPhoto.objects.defer('file_data')))
+               .prefetch_related(Prefetch('photos', queryset=ReportPhoto.objects.defer('file_data').prefetch_related('categories')))
                .distinct()
                .order_by('-updated_at'))
     if q:
@@ -355,11 +355,17 @@ def photo_library(request):
         if not photos:
             continue
         latest_upload = max(p.uploaded_at for p in photos)
+        # the tags every photo in the folder has (shown on the card)
+        common = set.intersection(*[{c.pk for c in p.categories.all()} for p in photos])
+        by_pk = {c.pk: c for p in photos for c in p.categories.all()}
+        order = {k: i for i, (k, _, _) in enumerate(tag_groups())}
+        common_cats = sorted((by_pk[i] for i in common), key=lambda c: (order.get(c.dimension, 99), c.sort_order))
         folders.append({
             'project': r.project,
             'cover': photos[0],
             'count': len(photos),
             'updated_at': latest_upload,
+            'tag_text': ' · '.join(c.name for c in common_cats),
         })
     folders.sort(key=lambda f: _natural_key(f['project'].project_name))
     ctx['folders'] = folders
@@ -453,6 +459,13 @@ def photo_library_bulk(request, pk):
     project = get_object_or_404(Project, pk=pk)
     report = get_object_or_404(InstallationReport, project=project)
     action = request.POST.get('action', '')
+    if action == 'categorise_all':
+        # every photo in this project's folder gets the chosen tags
+        mode = request.POST.get('mode', 'add')
+        if mode not in ('add', 'remove', 'replace'):
+            return JsonResponse({'ok': False, 'error': 'Bad mode'}, status=400)
+        n = apply_categories(report.photos.defer('file_data'), mode, parse_ids(request.POST.getlist('cats')))
+        return JsonResponse({'ok': True, 'count': n})
     try:
         ids = [int(i) for i in request.POST.getlist('ids')]
     except ValueError:

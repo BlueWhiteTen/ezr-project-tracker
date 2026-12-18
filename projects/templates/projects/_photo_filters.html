@@ -5,7 +5,7 @@
   {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
   <span class="pf-label">Filter photos:</span>
   <span id="pf-selects" style="display:contents;"></span>
-  <a href="?{% if query %}q={{ query|urlencode }}{% endif %}" class="btn btn-ghost btn-sm" id="pf-clear" style="display:none;">Clear filters</a>
+  <a href="?{% if query %}q={{ query|urlencode }}{% endif %}" class="btn btn-ghost btn-sm" id="pf-clear" style="margin-left:auto;">✕ Clear filters</a>
 </form>
 <style>
 .pf-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);padding:.6rem .8rem;margin-bottom:1.1rem;box-shadow:var(--shadow);}
@@ -22,7 +22,7 @@
   function opt(v, t, selected){ var o = document.createElement('option'); o.value = v; o.textContent = t; if(selected) o.selected = true; return o; }
   function make(key, label, options, current){
     var s = document.createElement('select'); s.name = key; s.id = 'pf-' + key; s.title = label;
-    s.appendChild(opt('', 'All ' + label.toLowerCase(), !current));
+    s.appendChild(opt('', 'All ' + (label.toLowerCase() === 'type' ? 'types' : label.toLowerCase()), !current));
     options.forEach(function(o){ s.appendChild(opt(o.id, o.name, String(o.id) === String(current))); });
     if(current) s.className = 'on';
     s.addEventListener('change', function(){
@@ -34,7 +34,7 @@
     return s;
   }
   var typeSel = SEL.type || '';
-  box.appendChild(make('type', 'Types', DATA.types, typeSel));
+  box.appendChild(make('type', DATA.type_label || 'Type', DATA.types, typeSel));
   DATA.dims.forEach(function(d){
     var opts = DATA.options.filter(function(o){
       if(o.dim !== d.key) return false;
@@ -45,6 +45,6 @@
     var seen = {}; opts = opts.filter(function(o){ if(seen[o.name]) return false; seen[o.name] = 1; return true; });
     box.appendChild(make(d.key, d.label, opts, SEL[d.key] || ''));
   });
-  if(Object.keys(SEL).length) document.getElementById('pf-clear').style.display = '';
+  if(!Object.keys(SEL).length) document.getElementById('pf-clear').style.opacity = '.55';
 })();
 </script>
