@@ -30,16 +30,8 @@
 <h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.4rem;">📷 Photo Library</h1>
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:1.2rem;">As-built photos from installation reports, one folder per project.</p>
 
-<a href="{% url 'various_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--acc-bdr,var(--bdr));border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
-  <div style="font-size:1.6rem;">🖼</div>
-  <div style="flex:1;">
-    <div style="font-weight:600;font-size:.95rem;">Various photos</div>
-    <div style="font-size:.78rem;color:var(--mut);">{{ various_count }} photo{{ various_count|pluralize }} · a permanent folder for photos that do not belong to a project</div>
-  </div>
-  <div style="color:var(--mut2);">→</div>
-</a>
-
-<a href="{% url 'quote_photos_list' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+<div style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.4rem;">
+<a href="{% url 'quote_photos_list' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0;flex:1 1 300px;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
   <div style="font-size:1.6rem;">🗂</div>
   <div style="flex:1;">
     <div style="font-weight:600;font-size:.95rem;">Quote Photos</div>
@@ -47,8 +39,7 @@
   </div>
   <div style="color:var(--mut2);">→</div>
 </a>
-
-<a href="{% url 'bulk_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin-bottom:1.4rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+<a href="{% url 'bulk_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0;flex:1 1 300px;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
   <div style="font-size:1.6rem;">📦</div>
   <div style="flex:1;">
     <div style="font-weight:600;font-size:.95rem;">Bulk Photos</div>
@@ -56,6 +47,7 @@
   </div>
   <div style="color:var(--mut2);">→</div>
 </a>
+</div>
 
 {% include 'projects/_photo_filters.html' %}
 
@@ -68,6 +60,15 @@
 <form class="lib-search" method="get">
   <input type="text" name="q" value="{{ query }}" placeholder="Search by project, customer or location…" onchange="this.form.submit()">
 </form>
+
+<a href="{% url 'various_photos' %}" style="display:flex;align-items:center;gap:.8rem;background:var(--surf);border:1px solid var(--acc-bdr,var(--bdr));border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:.9rem 1.2rem;margin:0 0 1.2rem;text-decoration:none;color:inherit;transition:box-shadow .15s;max-width:420px;">
+  <div style="font-size:1.6rem;">🖼</div>
+  <div style="flex:1;">
+    <div style="font-weight:600;font-size:.95rem;">Various photos</div>
+    <div style="font-size:.78rem;color:var(--mut);">{{ various_count }} photo{{ various_count|pluralize }} · a permanent folder for photos that do not belong to a project</div>
+  </div>
+  <div style="color:var(--mut2);">→</div>
+</a>
 
 {% if sel %}
   {% if results %}

@@ -191,6 +191,22 @@
   </div>
 </div>
 
+{% if crm_people is not None %}
+<div class="form-card" style="margin-top:1.2rem;">
+  <div class="section-title">Other people on this customer's projects</div>
+  {% if crm_people %}
+  <table style="width:100%;border-collapse:collapse;font-size:.88rem;">
+    <tr style="text-align:left;color:var(--mut);font-size:.74rem;text-transform:uppercase;"><th style="padding:.3rem .4rem;">Person</th><th>Company</th><th>Roles</th><th>Projects</th></tr>
+    {% for r in crm_people %}
+    <tr style="border-top:1px solid var(--bdr);"><td style="padding:.45rem .4rem;"><a href="{% url 'crm_person' r.person.pk %}" style="color:var(--acc);font-weight:600;text-decoration:none;">{{ r.person.name }}</a></td>
+      <td>{% if r.person.organisation %}<a href="{% url 'crm_company' r.person.organisation.pk %}" style="color:inherit;">{{ r.person.organisation.name }}</a>{% endif %}</td>
+      <td>{{ r.roles|join:", " }}</td><td>{{ r.n }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<div style="color:var(--mut);font-size:.875rem;">Nobody added yet. Open one of this customer's projects and use its 👥 People tab.</div>{% endif %}
+</div>
+{% endif %}
+
 <div class="form-card" style="margin-top:1.2rem;">
   <div class="section-title">Project History ({{ projects|length }})</div>
   {% if projects %}

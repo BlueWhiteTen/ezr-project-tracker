@@ -124,3 +124,8 @@ from .fitting_job import (fitting_steps_save, fitting_note_hide, fitting_note_un
 
 from .pins import pin_toggle, project_activity
 from .calendar_events import calendar_event_save, calendar_event_delete
+
+from .crm import (
+    project_people, crm_search, project_people_add, project_people_remove,
+    crm_contacts, crm_person, crm_company, crm_roles, crm_roles_save,
+)

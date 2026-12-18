@@ -1,0 +1,35 @@
+{% extends 'projects/base.html' %}
+{% block title %}{{ person.name }} — Contacts{% endblock %}
+{% block content %}
+{% include "projects/_crm_style.html" %}
+<a href="{% url 'crm_contacts' %}" class="btn btn-ghost btn-sm" style="margin-bottom:.8rem;">← Contacts</a>
+<div class="crm-person" style="margin-bottom:.8rem;"><span class="crm-av" style="width:54px;height:54px;font-size:1.1rem;">{{ person.name|slice:":1"|upper }}</span>
+  <div><h1 style="margin:0;font-size:1.5rem;">{{ person.name }}</h1>
+  <div style="color:var(--mut);font-size:.88rem;">{{ person.job_title }}{% if person.organisation %} at <a class="crm-l" href="{% url 'crm_company' person.organisation.pk %}">{{ person.organisation.name }}</a>{% endif %}{% if person.phone %} · {{ person.phone }}{% endif %}{% if person.email %} · {{ person.email }}{% endif %}</div></div></div>
+<div class="crm-kpis">
+  <div class="crm-kpi"><b>{{ n_projects }}</b><span>project{{ n_projects|pluralize }}</span></div>
+  <div class="crm-kpi"><b>{{ n_customers }}</b><span>different customer{{ n_customers|pluralize }}</span></div>
+</div>
+<div class="crm-grid2">
+  <div class="crm-card"><h2>Projects they have been involved in</h2>
+    <table class="crm-table">
+      <tr><th>Project</th><th>Customer</th><th>Role</th><th>Status</th></tr>
+      {% for l in links %}
+      <tr><td><a class="crm-l" href="{% url 'project_people' l.project.pk %}">{{ l.project.project_name }}</a></td><td>{{ l.project.customer }}</td>
+        <td>{% if l.role %}<span class="crm-role">{{ l.role.name }}</span>{% endif %}</td><td>{{ l.project.get_status_display }}</td></tr>
+      {% empty %}<tr><td colspan="4" style="color:var(--mut);">Not on any project yet.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="crm-card"><h2>Details</h2>
+    <form method="post">{% csrf_token %}
+      <div class="crm-row"><input class="crm-in" name="name" value="{{ person.name }}" placeholder="Name" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" name="job_title" value="{{ person.job_title }}" placeholder="Job title" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" name="phone" value="{{ person.phone }}" placeholder="Phone" style="flex:1"><input class="crm-in" name="email" value="{{ person.email }}" placeholder="Email" style="flex:1"></div>
+      <div class="crm-row"><select class="crm-in" name="organisation" style="flex:1"><option value="">(no company)</option>{% for o in orgs %}<option value="{{ o.pk }}"{% if person.organisation_id == o.pk %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></div>
+      <div class="crm-row"><textarea class="crm-in" name="notes" rows="5" placeholder="Notes, e.g. prefers drawings as PDF + DWG" style="flex:1;">{{ person.notes }}</textarea></div>
+      <button class="btn btn-primary btn-sm">Save</button>
+    </form>
+    <form method="post" onsubmit="return confirm('Delete this person from Contacts? They are removed from every project.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete person</button></form>
+  </div>
+</div>
+{% endblock %}

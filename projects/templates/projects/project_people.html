@@ -1,0 +1,106 @@
+{% extends 'projects/base.html' %}
+{% block title %}People — {{ project.project_name }}{% endblock %}
+{% block content %}
+{% include "projects/_project_tabs.html" with active="people" %}
+{% include "projects/_crm_style.html" %}
+<div class="crm-card">
+  <div style="display:flex;align-items:center;margin-bottom:.6rem;gap:.6rem;flex-wrap:wrap;">
+    <h2 style="margin:0;flex:1;">People involved</h2>
+    <a href="{% url 'crm_contacts' %}" class="btn btn-ghost btn-sm">Contacts (CRM)</a>
+    <button type="button" class="btn btn-primary btn-sm" onclick="openAdd()">+ Add person</button>
+  </div>
+  {% if links %}
+  <table class="crm-table">
+    <tr><th>Person</th><th>Company</th><th>Role on this project</th><th>Phone / email</th><th>Also on</th><th></th></tr>
+    {% for l in links %}
+    <tr>
+      <td><div class="crm-person"><span class="crm-av">{{ l.person.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' l.person.pk %}">{{ l.person.name }}</a><small>{{ l.person.job_title }}</small></div></div></td>
+      <td>{% if l.person.organisation %}<a class="crm-l" href="{% url 'crm_company' l.person.organisation.pk %}">{{ l.person.organisation.name }}</a>{% endif %}</td>
+      <td>{% if l.role %}<span class="crm-role">{{ l.role.name }}</span>{% endif %}{% if l.note %}<small style="display:block;color:var(--mut);">{{ l.note }}</small>{% endif %}</td>
+      <td>{{ l.person.phone }}{% if l.person.phone and l.person.email %}<br>{% endif %}<small style="color:var(--mut);">{{ l.person.email }}</small></td>
+      <td>{% if l.other_projects %}<span class="crm-chip">{{ l.other_projects }} other project{{ l.other_projects|pluralize }}</span>{% endif %}</td>
+      <td><button type="button" class="btn btn-ghost btn-sm" onclick="removeLink({{ l.pk }})">Remove</button></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <div style="color:var(--mut);font-size:.9rem;padding:.6rem 0;">Nobody added yet. Use “+ Add person” for the architect, contractor, QS and so on.</div>
+  {% endif %}
+</div>
+
+<div class="crm-modal-back" id="add-back" onclick="if(event.target===this)closeAdd()">
+  <div class="crm-modal">
+    <h2 style="margin:0 0 .6rem;">Add a person to this project</h2>
+    <div class="crm-row"><input class="crm-in" id="ap-q" style="flex:1" placeholder="Search people or customer contacts..." oninput="searchPeople()" autocomplete="off"></div>
+    <div class="crm-pick" id="ap-results" style="display:none;"></div>
+    <div id="ap-chosen" style="display:none;margin:.3rem 0;" class="crm-card"></div>
+    <div id="ap-new" style="display:none;">
+      <div style="font-size:.8rem;color:var(--mut);margin-top:.4rem;">New person</div>
+      <div class="crm-row"><input class="crm-in" id="np-name" placeholder="Name" style="flex:1"><input class="crm-in" id="np-job" placeholder="Job title" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" id="np-phone" placeholder="Phone" style="flex:1"><input class="crm-in" id="np-email" placeholder="Email" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" id="np-org" list="org-list" placeholder="Company (type to pick or create)" style="flex:1">
+        <select class="crm-in" id="np-orgtype">{% for v, n in org_types %}<option value="{{ v }}"{% if v == 'other' %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+      <datalist id="org-list"></datalist>
+    </div>
+    <div class="crm-row"><label>Role:</label><select class="crm-in" id="ap-role"><option value="">(no role)</option>{% for r in roles %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
+      {% if request.user.is_superuser %}<a class="crm-l" href="{% url 'crm_roles' %}" style="font-size:.78rem;">edit roles</a>{% endif %}</div>
+    <div class="crm-row"><input class="crm-in" id="ap-note" placeholder="Note (optional), e.g. does the drawings for this unit" style="flex:1"></div>
+    <div style="text-align:right;margin-top:.8rem;"><button type="button" class="btn btn-ghost btn-sm" onclick="closeAdd()">Cancel</button> <button type="button" class="btn btn-primary btn-sm" onclick="addPerson()">Add to project</button></div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+let chosen = null, timer = null;
+function openAdd(){ chosen = null; document.getElementById('add-back').style.display = 'flex'; document.getElementById('ap-q').value=''; showNew(false); document.getElementById('ap-chosen').style.display='none'; document.getElementById('ap-q').focus(); }
+function closeAdd(){ document.getElementById('add-back').style.display = 'none'; }
+function showNew(on){ document.getElementById('ap-new').style.display = on ? 'block' : 'none'; }
+function esc(s){ return String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function searchPeople(){
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    const q = document.getElementById('ap-q').value.trim();
+    const box = document.getElementById('ap-results');
+    if(!q){ box.style.display = 'none'; return; }
+    const d = await (await fetch('{% url "crm_search" %}?q=' + encodeURIComponent(q))).json();
+    let h = '';
+    d.people.forEach(p => h += `<div onclick="pick('person',${p.id},'${esc(p.name).replace(/'/g,"&#39;")}')">${esc(p.name)} <small>${esc(p.org)}${p.job ? ' · ' + esc(p.job) : ''} · on ${p.n} project${p.n==1?'':'s'}</small></div>`);
+    d.contacts.forEach(c => h += `<div onclick="pick('contact',${c.id},'${esc(c.name).replace(/'/g,"&#39;")}')">${esc(c.name)} <small>customer contact · ${esc(c.org)}${c.job ? ' · ' + esc(c.job) : ''}</small></div>`);
+    h += `<div onclick="newPerson()" style="color:var(--acc);font-weight:600;">+ Create a new person “${esc(q)}”</div>`;
+    box.innerHTML = h; box.style.display = 'block';
+    document.getElementById('org-list').innerHTML = d.orgs.map(o => `<option value="${esc(o.name)}">`).join('');
+  }, 200);
+}
+function pick(kind, id, name){
+  chosen = {kind, id}; showNew(false);
+  document.getElementById('ap-results').style.display = 'none';
+  const c = document.getElementById('ap-chosen'); c.style.display = 'block'; c.textContent = 'Selected: ' + name;
+}
+function newPerson(){
+  chosen = {kind:'new'}; document.getElementById('ap-results').style.display = 'none';
+  document.getElementById('ap-chosen').style.display = 'none'; showNew(true);
+  document.getElementById('np-name').value = document.getElementById('ap-q').value; document.getElementById('np-name').focus();
+}
+async function addPerson(){
+  if(!chosen){ alert('Search for a person, or create a new one.'); return; }
+  const fd = new FormData();
+  if(chosen.kind === 'person') fd.append('person', chosen.id);
+  else if(chosen.kind === 'contact') fd.append('contact', chosen.id);
+  else {
+    fd.append('name', document.getElementById('np-name').value); fd.append('job_title', document.getElementById('np-job').value);
+    fd.append('phone', document.getElementById('np-phone').value); fd.append('email', document.getElementById('np-email').value);
+    fd.append('org_name', document.getElementById('np-org').value); fd.append('org_type', document.getElementById('np-orgtype').value);
+  }
+  fd.append('role', document.getElementById('ap-role').value); fd.append('note', document.getElementById('ap-note').value);
+  const r = await fetch('{% url "project_people_add" project.pk %}', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+  const d = await r.json().catch(() => ({ok:false}));
+  if(d.ok) location.reload(); else alert(d.error || 'That did not work.');
+}
+async function removeLink(id){
+  if(!confirm('Remove this person from the project? They stay in Contacts.')) return;
+  const r = await fetch('/project/{{ project.pk }}/people/' + id + '/remove/', {method:'POST', headers:{'X-CSRFToken':CSRF}});
+  if((await r.json()).ok) location.reload();
+}
+</script>
+{% endblock %}

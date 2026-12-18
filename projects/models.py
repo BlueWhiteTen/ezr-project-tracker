@@ -1649,3 +1649,70 @@ class CalendarEvent(models.Model):
             return 'All day'
         t = self.start_time.strftime('%H:%M')
         return f'{t}–{self.end_time.strftime("%H:%M")}' if self.end_time else t
+
+
+
+# ── CRM: stakeholders (architects, contractors, ...) linked to projects through a role ──────────
+
+class ContactRole(models.Model):
+    """A role someone can have on a project (Architect, Main contractor, ...). Editable by superusers."""
+    name       = models.CharField(max_length=80, unique=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['sort_order', 'name']
+
+    def __str__(self):
+        return self.name
+
+
+class CrmOrganisation(models.Model):
+    TYPES = [('customer', 'Customer'), ('architect', 'Architect'), ('contractor', 'Contractor'),
+             ('consultant', 'Consultant'), ('supplier', 'Supplier'), ('other', 'Other')]
+    name     = models.CharField(max_length=200)
+    org_type = models.CharField(max_length=20, choices=TYPES, default='other')
+    phone    = models.CharField(max_length=40, blank=True)
+    email    = models.EmailField(blank=True)
+    town     = models.CharField(max_length=100, blank=True)
+    notes    = models.TextField(blank=True)
+    customer_profile = models.ForeignKey('CustomerProfile', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_orgs',
+                                         help_text='Set when this organisation is one of your existing customers')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class CrmPerson(models.Model):
+    organisation = models.ForeignKey(CrmOrganisation, null=True, blank=True, on_delete=models.SET_NULL, related_name='people')
+    name      = models.CharField(max_length=200)
+    job_title = models.CharField(max_length=100, blank=True)
+    phone     = models.CharField(max_length=40, blank=True)
+    email     = models.EmailField(blank=True)
+    notes     = models.TextField(blank=True)
+    customer_contact = models.OneToOneField('CustomerContact', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_person',
+                                            help_text='Set when this person came from an existing customer contact')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class ProjectPerson(models.Model):
+    """'This person is the <role> on this project.'"""
+    project = models.ForeignKey('Project', on_delete=models.CASCADE, related_name='people_links')
+    person  = models.ForeignKey(CrmPerson, on_delete=models.CASCADE, related_name='project_links')
+    role    = models.ForeignKey(ContactRole, null=True, blank=True, on_delete=models.SET_NULL, related_name='links')
+    note    = models.CharField(max_length=300, blank=True)
+    added_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        unique_together = [('project', 'person', 'role')]

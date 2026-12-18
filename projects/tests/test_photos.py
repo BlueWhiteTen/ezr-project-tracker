@@ -430,3 +430,71 @@ class VariousAndPagingTests(PhotoBase):
         from projects.views.photo_tags import page_links
         self.assertEqual(page_links(1, 3), [1, 2, 3])
         self.assertEqual(page_links(10, 20), [1, None, 8, 9, 10, 11, 12, None, 20])
+
+
+class CrmTests(PhotoBase):
+    def test_roles_are_seeded_and_editable(self):
+        from projects.models import ContactRole
+        self.assertTrue(ContactRole.objects.filter(name='Architect').exists())
+        post = lambda **d: self.client.post('/crm/roles/save/', d).json()
+        self.assertTrue(post(action='add', name='Planning consultant')['ok'])
+        self.assertFalse(post(action='add', name='architect')['ok'])
+        r = ContactRole.objects.get(name='Planning consultant')
+        self.assertTrue(post(action='rename', id=r.pk, name='Planner')['ok'])
+        first = ContactRole.objects.order_by('sort_order').first()
+        post(action='move', id=ContactRole.objects.get(name='Planner').pk, direction='up')
+        self.assertEqual(sorted(ContactRole.objects.values_list('sort_order', flat=True)), list(range(1, ContactRole.objects.count() + 1)))
+        self.assertTrue(post(action='delete', id=ContactRole.objects.get(name='Planner').pk)['ok'])
+
+    def test_add_people_to_projects_and_see_them_across_projects(self):
+        from projects.models import ContactRole, CrmPerson, CrmOrganisation, ProjectPerson
+        arch = ContactRole.objects.get(name='Architect')
+        other = Project.objects.create(customer='Other Ltd', project_name='Other job')
+        url = lambda p: f'/project/{p.pk}/people/add/'
+        r = self.client.post(url(self.project), {'name': 'Marcus Keane', 'job_title': 'Associate', 'org_name': 'Keane & Hale',
+                                                 'org_type': 'architect', 'role': arch.pk, 'note': 'drawings'})
+        self.assertTrue(r.json()['ok'])
+        person = CrmPerson.objects.get(name='Marcus Keane')
+        self.assertEqual(person.organisation.org_type, 'architect')
+        # same person on a second project, picked from search
+        self.assertTrue(self.client.post(url(other), {'person': person.pk, 'role': arch.pk}).json()['ok'])
+        self.assertFalse(self.client.post(url(other), {'person': person.pk, 'role': arch.pk}).json()['ok'])   # duplicate
+        self.assertEqual(CrmPerson.objects.count(), 1)
+        self.assertEqual(CrmOrganisation.objects.count(), 1)
+        r = self.client.get(f'/project/{self.project.pk}/people/')
+        self.assertContains(r, 'Marcus Keane'); self.assertContains(r, '1 other project')
+        self.assertContains(self.client.get(f'/crm/person/{person.pk}/'), 'Other job')
+        self.assertContains(self.client.get(f'/crm/company/{person.organisation.pk}/'), 'Other Ltd')
+        self.assertContains(self.client.get('/crm/?view=people'), 'Marcus Keane')
+        self.assertContains(self.client.get('/crm/?view=companies'), 'Keane &amp; Hale')
+        found = self.client.get('/crm/search/?q=Marc').json()
+        self.assertEqual(found['people'][0]['n'], 2)
+        link = ProjectPerson.objects.get(project=other)
+        self.assertTrue(self.client.post(f'/project/{other.pk}/people/{link.pk}/remove/').json()['ok'])
+        self.assertEqual(ProjectPerson.objects.filter(person=person).count(), 1)
+
+    def test_existing_customer_contact_becomes_a_person_without_changing_it(self):
+        from projects.models import CustomerProfile, CustomerContact, CrmPerson
+        cp = CustomerProfile.objects.create(name='Brightway')
+        cc = CustomerContact.objects.create(customer=cp, name='Dana Reed', role='PM', phone='1', email='d@x.com')
+        r = self.client.post(f'/project/{self.project.pk}/people/add/', {'contact': cc.pk})
+        self.assertTrue(r.json()['ok'])
+        p = CrmPerson.objects.get(customer_contact=cc)
+        self.assertEqual((p.name, p.job_title, p.organisation.customer_profile), ('Dana Reed', 'PM', cp))
+        cc.refresh_from_db(); self.assertEqual(cc.name, 'Dana Reed')
+        self.assertEqual(self.client.get('/crm/search/?q=Dana').json()['contacts'], [])        # no longer offered twice
+        self.assertContains(self.client.get(f'/customers/{cp.pk}/'), 'Other people on this customer')
+
+    def test_superusers_only(self):
+        User.objects.create_user('plain5', password='x'); self.client.login(username='plain5', password='x')
+        for u in ('/crm/', '/crm/roles/', f'/project/{self.project.pk}/people/'):
+            self.assertEqual(self.client.get(u).status_code, 403, u)
+        self.assertEqual(self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'X'}).status_code, 403)
+        self.assertNotContains(self.client.get('/'), 'Contacts (CRM)')
+        self.assertNotContains(self.client.get(f'/project/{self.project.pk}/edit/'), '👥 People')
+
+    def test_photo_library_layout(self):
+        r = self.client.get('/photo-library/').content.decode()
+        self.assertLess(r.index('Quote Photos'), r.index('Bulk Photos'))
+        self.assertLess(r.index('Bulk Photos'), r.index('lib-search" method'))
+        self.assertGreater(r.index('Various photos</div>'), r.index('lib-search" method'))
