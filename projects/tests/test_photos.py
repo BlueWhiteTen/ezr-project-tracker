@@ -325,3 +325,54 @@ class FolderAndGroupTests(PhotoBase):
         self.assertEqual(r.status_code, 403)
         from projects.models import PhotoGroup
         self.assertFalse(PhotoGroup.objects.filter(label='Hack').exists())
+
+
+from projects.models import StaffProfile
+
+
+class HomeFreeLayoutTests(PhotoBase):
+    def test_free_layout_is_saved_cleaned_and_reloaded(self):
+        import json as _json
+        body = {'order': ['todo', 'chat'], 'hidden': [], 'pos': {
+            'todo': {'x': 0, 'y': 0, 'w': 4, 'h': 8},
+            'chat': {'x': 10, 'y': 2, 'w': 6, 'h': 99},       # too wide / too tall: clamped
+            'bogus': {'x': 0, 'y': 0, 'w': 1, 'h': 1},         # unknown tile: dropped
+            'photos': {'x': 'a'},                              # junk: dropped
+        }}
+        r = self.client.post('/home/layout/', _json.dumps(body), content_type='application/json')
+        self.assertTrue(r.json()['ok'])
+        pos = StaffProfile.objects.get(user=self.user).home_layout['pos']
+        self.assertEqual(set(pos), {'todo', 'chat'})
+        self.assertEqual(pos['chat'], {'x': 6, 'y': 2, 'w': 6, 'h': 60})
+        r = self.client.get('/')
+        self.assertContains(r, 'hg-resize')
+        self.assertEqual(r.context['home_layout']['pos']['todo']['h'], 8)
+        self.client.post('/home/layout/reset/')
+        self.assertEqual(StaffProfile.objects.get(user=self.user).home_layout, {})
+
+
+class DeleteFolderAndAppNavTests(PhotoBase):
+    def test_superuser_deletes_only_that_folders_photos(self):
+        other = Project.objects.create(customer='Elsewhere')
+        rep = InstallationReport.objects.create(project=other)
+        keep = ReportPhoto.objects.create(report=rep, file_data=b'x', file_mime='image/jpeg')
+        r = self.client.get('/photo-library/')
+        self.assertContains(r, 'Delete folder')
+        r = self.client.post(f'/photo-library/{self.project.pk}/delete-folder/')
+        self.assertEqual(r.json(), {'ok': True, 'count': 2})
+        self.assertEqual(self.report.photos.count(), 0)
+        self.assertTrue(ReportPhoto.objects.filter(pk=keep.pk).exists())
+        self.assertTrue(Project.objects.filter(pk=self.project.pk).exists())
+        self.assertTrue(InstallationReport.objects.filter(pk=self.report.pk).exists())
+
+    def test_ordinary_user_cannot_delete_a_folder(self):
+        User.objects.create_user('plain3', password='x')
+        self.client.login(username='plain3', password='x')
+        r = self.client.post(f'/photo-library/{self.project.pk}/delete-folder/')
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.report.photos.count(), 2)
+        self.assertNotContains(self.client.get('/photo-library/'), 'Delete folder')
+
+    def test_app_back_and_refresh_buttons_are_on_pages_and_widgets(self):
+        for url in ('/', '/chat-widget/', '/todo-widget/'):
+            self.assertContains(self.client.get(url), 'app-nav', msg_prefix=url)

@@ -28,6 +28,7 @@
   {% else %}
   <a href="{% url 'project_edit' project.pk %}" class="btn btn-ghost btn-sm">Open Project</a>
   {% if total_all %}<button type="button" class="btn btn-primary btn-sm" onclick="openTagModal({url: BULK_URL, action: 'categorise_all', title: 'Categorise this folder', note: 'Applies to all {{ total_all }} photo{{ total_all|pluralize }} in this folder. Tick the tags to set.'}, '{{ folder_tag_ids }}')">🏷 Categorise folder</button>{% endif %}
+  {% if user.is_superuser and total_all %}<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="deleteFolder({{ project.pk }}, '{{ project.project_name|escapejs }}', {{ total_all }})">🗑 Delete folder</button>{% endif %}
   {% if photos %}
   <a href="{% url 'photo_library_project_zip' project.pk %}" class="btn btn-ghost btn-sm">⬇ Download all (zip)</a>
   {% endif %}
@@ -105,6 +106,17 @@
 {% endif %}
 
 {% include 'projects/_photo_tagmodal.html' %}
+<script>
+async function deleteFolder(pk, name, count){
+  if(!confirm('Delete the folder "' + name + '" from the Photo Library?\n\nThis permanently deletes its ' + count + ' photo' + (count === 1 ? '' : 's') + '. The project itself is not touched. This cannot be undone.')) return;
+  try{
+    const r = await fetch('/photo-library/' + pk + '/delete-folder/', {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}});
+    const d = await r.json().catch(() => ({ok:false}));
+    if(d.ok){ location.href = '{% url "photo_library" %}'; } else { alert(d.error || 'That did not work. Please try again.'); }
+  }catch(e){ alert('Could not reach the server. Please try again.'); }
+}
+</script>
+
 
 <div class="tm-back" id="parts-back" onclick="if(event.target===this)this.style.display='none'">
   <div class="tm-box" style="width:min(420px,100%);">

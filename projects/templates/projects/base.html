@@ -432,6 +432,7 @@ select.form-input{cursor:pointer;}
     <div class="nav-so-results" id="nav-so-results"></div>
   </div>
   <div class="nav-right">
+    {% include "projects/_appnav.html" %}
     <div style="display:flex;flex-direction:column;gap:2px;">
       <a href="{% url 'team_chat' %}" onclick="markTeamChatSeen()" class="nav-icon {% if request.resolver_match.url_name == 'team_chat' %}active-nav{% endif %}" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:3px 3px 0 0;letter-spacing:.02em;">EZR Chat <span id="team-badge" style="display:none;position:static;margin-left:3px;width:8px;height:8px;border-radius:99px;background:#ef4444;"></span></a>
       <a href="{% url 'inbox' %}" class="nav-icon" style="width:auto;padding:0 10px;font-size:.72rem;font-weight:600;height:20px;border-radius:0 0 3px 3px;letter-spacing:.02em;">Private Chat <span class="nav-badge" id="msg-badge" style="display:none;position:static;margin-left:3px;"></span></a>

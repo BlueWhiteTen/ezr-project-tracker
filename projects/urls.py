@@ -97,6 +97,7 @@ urlpatterns = [
     path('photo-library/<int:pk>/',        views.photo_library_project, name='photo_library_project'),
     path('photo-library/latest/',          views.photo_library_latest,  name='photo_library_latest'),
     path('photo-library/<int:pk>/zip/',    views.photo_library_project_zip, name='photo_library_project_zip'),
+    path('photo-library/<int:pk>/delete-folder/', views.photo_library_delete_folder, name='photo_library_delete_folder'),
     path('photo-library/<int:pk>/bulk/',   views.photo_library_bulk,    name='photo_library_bulk'),
     path('photo-library/categories/',      views.photo_categories_settings, name='photo_categories'),
     path('photo-library/categories/save/', views.photo_categories_save, name='photo_categories_save'),

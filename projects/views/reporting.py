@@ -28,6 +28,24 @@ HOME_TILE_KEYS = ['dashboard', 'new_project', 'todo', 'reminders', 'messages',
                   'my_projects', 'chat', 'whos_off', 'latest', 'photos', 'this_week', 'pinned']
 
 
+def _clean_home_pos(raw):
+    """Free layout: {tile: {x, y, w, h}} on a 12-column grid. Anything invalid is dropped."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        if k not in HOME_TILE_KEYS or not isinstance(v, dict):
+            continue
+        try:
+            x, y, w, h = (int(v[n]) for n in ('x', 'y', 'w', 'h'))
+        except (KeyError, TypeError, ValueError):
+            continue
+        w = max(1, min(12, w)); h = max(1, min(60, h))
+        x = max(0, min(12 - w, x)); y = max(0, min(300, y))
+        out[k] = {'x': x, 'y': y, 'w': w, 'h': h}
+    return out
+
+
 @login_required
 @require_POST
 def home_layout_save(request):
@@ -41,8 +59,9 @@ def home_layout_save(request):
     # De-duplicate while keeping order
     order = list(dict.fromkeys(order))
     hidden = list(dict.fromkeys(hidden))
+    pos = _clean_home_pos(data.get('pos'))
     profile, _ = StaffProfile.objects.get_or_create(user=request.user)
-    profile.home_layout = {'order': order, 'hidden': hidden}
+    profile.home_layout = {'order': order, 'hidden': hidden, 'pos': pos}
     profile.save(update_fields=['home_layout'])
     return JsonResponse({'ok': True})
 
@@ -108,6 +127,7 @@ def home(request):
     home_layout = {
         'order': [k for k in layout.get('order', []) if k in HOME_TILE_KEYS],
         'hidden': [k for k in layout.get('hidden', []) if k in HOME_TILE_KEYS],
+        'pos': _clean_home_pos(layout.get('pos')),
     }
 
     from ..weekly import weekly_summary

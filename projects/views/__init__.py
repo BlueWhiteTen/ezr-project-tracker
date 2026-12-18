@@ -92,7 +92,7 @@ from .photos import (
     install_report, delete_report_photo, delete_satisfaction_note,
     report_photo_upload, report_sat_upload, report_photo_file,
     photo_library, photo_library_project, satisfaction_note_file,
-    photo_library_latest, photo_library_project_zip, photo_library_bulk,
+    photo_library_latest, photo_library_project_zip, photo_library_bulk, photo_library_delete_folder,
     fitting_notes_list, fitting_note_upload, fitting_note_delete,
     fitting_note_update, fitting_note_download,
     survey_photos, survey_photo_file, survey_photo_delete,

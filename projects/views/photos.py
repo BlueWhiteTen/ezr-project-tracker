@@ -456,6 +456,24 @@ def photo_library_project_zip(request, pk):
 
 @login_required
 @require_POST
+def photo_library_delete_folder(request, pk):
+    """Superusers: remove every photo in one project's Photo Library folder. The project itself is untouched."""
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Superusers only'}, status=403)
+    project = get_object_or_404(Project, pk=pk)
+    report = InstallationReport.objects.filter(project=project).first()
+    n = 0
+    if report:
+        for p in report.photos.defer('file_data'):
+            if p.image:
+                p.image.delete()
+            p.delete()
+            n += 1
+    return JsonResponse({'ok': True, 'count': n})
+
+
+@login_required
+@require_POST
 def photo_library_bulk(request, pk):
     """Bulk actions on selected photos of one project: download | caption | delete."""
     project = get_object_or_404(Project, pk=pk)

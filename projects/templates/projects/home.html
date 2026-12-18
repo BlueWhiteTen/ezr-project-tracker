@@ -44,15 +44,26 @@
 .tile-action .big-icon{font-size:2.6rem;margin-bottom:.6rem;}
 .tile-dashboard{background:linear-gradient(135deg,var(--acc-bg),var(--surf));border-color:var(--acc-bdr);}
 .tile-new{background:linear-gradient(135deg,var(--blue-bg),var(--surf));border-color:var(--blue-bdr);}
-@media (max-width:1100px){.home-grid{grid-template-columns:repeat(2,1fr);}}
-@media (max-width:700px){.home-grid{grid-template-columns:1fr;}}
+@media (min-width:701px){
+  .home-grid.hg-free{grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:40px;gap:16px;grid-auto-flow:row;}
+  .home-grid.hg-free > .hg-item{grid-column:calc(var(--gx) + 1) / span var(--gw) !important;grid-row:calc(var(--gy) + 1) / span var(--gh) !important;min-height:0 !important;max-height:none !important;align-self:stretch !important;display:flex;flex-direction:column;overflow:hidden;}
+  .home-grid.hg-free > .hg-item.home-tile{overflow:auto;}
+  .home-grid.hg-free > .hg-item > .home-tile{flex:1;min-height:0 !important;overflow:auto;}
+  .home-grid.hg-free > .hg-item.hg-hidden{display:none;}
+}
+.hg-resize{position:absolute;right:2px;bottom:2px;width:22px;height:22px;cursor:nwse-resize;display:none;z-index:7;touch-action:none;border-radius:4px;background:linear-gradient(135deg,transparent 50%,var(--acc) 50%);opacity:.8;}
+.hg-editing .hg-resize{display:block;}
+.hg-editing.hg-free .hg-item{outline:1px dashed var(--bdr);outline-offset:-1px;}
+.hg-ghost{background:var(--acc-bg);border:2px dashed var(--acc);border-radius:var(--rad-lg);z-index:1;pointer-events:none;}
+@media (max-width:1100px){.home-grid:not(.hg-free){grid-template-columns:repeat(2,1fr);}}
+@media (max-width:700px){.home-grid,.home-grid.hg-free{grid-template-columns:1fr;}.hg-resize{display:none !important;}}
 {% endblock %}
 {% block content %}
 <h1 style="font-size:1.6rem;font-weight:700;margin-bottom:1.2rem;">Welcome back{% if request.user.first_name %}, {{ request.user.first_name }}{% endif %}</h1>
 
 <div class="hg-bar">
-  <span style="font-size:.78rem;color:var(--mut);">Drag a box by its ⠿ handle to move it.</span>
-  <button type="button" class="btn btn-ghost btn-sm" id="hg-customize" onclick="homeLayout.toggleEdit()">⚙ Customize layout</button>
+  <span style="font-size:.78rem;color:var(--mut);">In Edit mode, drag a box by its ⠿ handle to move it and drag its bottom-right corner to resize it.</span>
+  <button type="button" class="btn btn-ghost btn-sm" id="hg-customize" onclick="homeLayout.toggleEdit()">✎ Edit</button>
 </div>
 <div class="hg-tray" id="hg-tray">
   <span id="hg-tray-label">Hidden boxes:</span>
@@ -265,12 +276,62 @@
 {% block extra_js %}
 {{ home_layout|json_script:"home-layout-data" }}
 <script>
-// ── Home layout: drag to reorder, hide / restore boxes (saved per user) ──────
+// ── Home layout: Edit mode - move and resize boxes on a snap grid, hide / restore (saved per user) ──
 const homeLayout = (function(){
   const CSRF = '{{ csrf_token }}';
   const grid = document.getElementById('home-grid');
-  let state = {order: [], hidden: []};
+  let state = {order: [], hidden: [], pos: {}};
   try{ state = JSON.parse(document.getElementById('home-layout-data').textContent) || state; }catch(e){}
+  state.pos = state.pos || {};
+  const COLS = 12, ROW = 40, GAP = 16;
+  const desktop = () => window.matchMedia('(min-width:701px)').matches;
+  const freeActive = () => Object.keys(state.pos).length > 0 && desktop();
+  const visibleKeys = () => items().filter(el => !el.classList.contains('hg-hidden')).map(el => el.dataset.tile);
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  function render(){
+    grid.classList.toggle('hg-free', freeActive());
+    items().forEach(el => {
+      const p = state.pos[el.dataset.tile];
+      if(p){ el.style.setProperty('--gx', p.x); el.style.setProperty('--gy', p.y); el.style.setProperty('--gw', p.w); el.style.setProperty('--gh', p.h); }
+    });
+  }
+  function bottomRow(){ return Math.max(0, ...visibleKeys().filter(k => state.pos[k]).map(k => state.pos[k].y + state.pos[k].h)); }
+  function overlap(a, b){ return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+  // keep one box fixed; push any box it overlaps downwards
+  function resolve(fixedKey){
+    const keys = visibleKeys().filter(k => state.pos[k]);
+    const placed = [];
+    if(fixedKey && state.pos[fixedKey]) placed.push(fixedKey);
+    keys.filter(k => k !== fixedKey).sort((a, b) => (state.pos[a].y - state.pos[b].y) || (state.pos[a].x - state.pos[b].x)).forEach(k => {
+      let moved = true;
+      while(moved){
+        moved = false;
+        for(const q of placed){ if(overlap(state.pos[k], state.pos[q])){ state.pos[k].y = state.pos[q].y + state.pos[q].h; moved = true; } }
+      }
+      placed.push(k);
+    });
+  }
+  // turn the current flowing layout into grid positions (first time Edit is used)
+  function measureAll(){
+    const gr = grid.getBoundingClientRect();
+    const cw = (gr.width - GAP * (COLS - 1)) / COLS;
+    const pos = {};
+    items().forEach(el => {
+      if(el.classList.contains('hg-hidden')) return;
+      const r = el.getBoundingClientRect();
+      const w = Math.max(2, Math.min(COLS, Math.round((r.width + GAP) / (cw + GAP))));
+      const x = Math.max(0, Math.min(COLS - w, Math.round((r.left - gr.left) / (cw + GAP))));
+      const y = Math.max(0, Math.round((r.top - gr.top) / (ROW + GAP)));
+      const h = Math.max(3, Math.round((r.height + GAP) / (ROW + GAP)));
+      pos[el.dataset.tile] = {x, y, w, h};
+    });
+    state.pos = pos;
+    resolve(null);
+  }
+  function placeMissing(){
+    visibleKeys().forEach(k => { if(!state.pos[k]){ state.pos[k] = {x: 0, y: bottomRow(), w: 4, h: 6}; } });
+  }
   const items = () => Array.from(grid.querySelectorAll(':scope > .hg-item'));
   const byKey = k => grid.querySelector(`:scope > .hg-item[data-tile="${k}"]`);
   let editing = false;
@@ -281,14 +342,24 @@ const homeLayout = (function(){
     const known = new Set(state.order || []);
     items().filter(el => !known.has(el.dataset.tile)).forEach(el => grid.appendChild(el));
     items().forEach(el => el.classList.toggle('hg-hidden', (state.hidden || []).includes(el.dataset.tile)));
+    if(Object.keys(state.pos).length){ placeMissing(); resolve(null); }
+    render();
   }
-  function currentOrder(){ return items().map(el => el.dataset.tile); }
+  function currentOrder(){
+    // with a free layout the reading order (top to bottom, left to right) is also the phone order
+    const its = items();
+    if(Object.keys(state.pos).length){
+      const key = el => { const p = state.pos[el.dataset.tile]; return p ? p.y * 100 + p.x : 99999; };
+      its.sort((a, b) => key(a) - key(b)).forEach(el => grid.appendChild(el));
+    }
+    return items().map(el => el.dataset.tile);
+  }
 
   async function save(){
     state.order = currentOrder();
     try{
       await fetch('/home/layout/', {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},
-        body: JSON.stringify({order: state.order, hidden: state.hidden})});
+        body: JSON.stringify({order: state.order, hidden: state.hidden, pos: state.pos})});
     }catch(e){}
   }
 
@@ -319,9 +390,50 @@ const homeLayout = (function(){
       const h = document.createElement('button');
       h.type = 'button'; h.className = 'hg-handle'; h.title = 'Drag to move'; h.textContent = '⠿';
       h.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); });
-      h.addEventListener('pointerdown', e => startDrag(e, el, h));
-      el.appendChild(hide); el.appendChild(h);
+      h.addEventListener('pointerdown', e => { if(freeActive()) startFree(e, el, h, 'move'); else startDrag(e, el, h); });
+      const rs = document.createElement('div');
+      rs.className = 'hg-resize'; rs.title = 'Drag to resize';
+      rs.addEventListener('pointerdown', e => startFree(e, el, rs, 'size'));
+      el.appendChild(hide); el.appendChild(h); el.appendChild(rs);
     });
+  }
+
+  // free move / resize on the snap grid
+  function startFree(e, el, handle, kind){
+    if(e.button !== undefined && e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    handle.setPointerCapture(e.pointerId);
+    const k = el.dataset.tile;
+    const snap = clone(state.pos);
+    const start = clone(snap[k]);
+    const gw = grid.getBoundingClientRect().width;
+    const colP = (gw - GAP * (COLS - 1)) / COLS + GAP, rowP = ROW + GAP;
+    const x0 = e.clientX, y0 = e.clientY;
+    el.classList.add('hg-dragging');
+    function move(ev){
+      const dc = Math.round((ev.clientX - x0) / colP), dr = Math.round((ev.clientY - y0) / rowP);
+      state.pos = clone(snap);
+      const p = state.pos[k];
+      if(kind === 'move'){
+        p.x = Math.max(0, Math.min(COLS - start.w, start.x + dc));
+        p.y = Math.max(0, start.y + dr);
+      }else{
+        p.w = Math.max(2, Math.min(COLS - start.x, start.w + dc));
+        p.h = Math.max(3, start.h + dr);
+      }
+      resolve(k); render();
+      if(ev.clientY < 70) window.scrollBy(0, -14); else if(ev.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+    }
+    function end(){
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      el.classList.remove('hg-dragging');
+      save();
+    }
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
   }
 
   function startDrag(e, el, handle){
@@ -361,8 +473,13 @@ const homeLayout = (function(){
     editing = !editing;
     grid.classList.toggle('hg-editing', editing);
     document.body.classList.toggle('hg-editing-on', editing);
-    document.getElementById('hg-customize').textContent = editing ? '✓ Done' : '⚙ Customize layout';
-    if(editing) renderTray();
+    document.getElementById('hg-customize').textContent = editing ? '✓ Done' : '✎ Edit';
+    if(editing){
+      if(desktop() && !Object.keys(state.pos).length){ measureAll(); render(); }
+      renderTray();
+    }else{
+      save();
+    }
   }
 
   async function reset(){
