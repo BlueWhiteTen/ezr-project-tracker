@@ -56,7 +56,7 @@ def crm_search(request):
     q = (request.GET.get('q') or '').strip()
     people, contacts, orgs = [], [], []
     if q:
-        for p in (CrmPerson.objects.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q))
+        for p in (CrmPerson.objects.filter(pending=False).filter(Q(name__icontains=q) | Q(organisation__name__icontains=q))
                   .select_related('organisation').annotate(n=Count('project_links', distinct=True))[:8]):
             people.append({'id': p.pk, 'name': p.name, 'org': p.organisation.name if p.organisation else '',
                            'job': p.job_title, 'n': p.n, 'role': p.usual_role_id or ''})
@@ -132,7 +132,7 @@ def _filtered_people(request):
     q = (request.GET.get('q') or '').strip()
     role = request.GET.get('role', '')
     sort = request.GET.get('sort', 'projects')
-    qs = CrmPerson.objects.select_related('organisation', 'usual_role').annotate(
+    qs = CrmPerson.objects.filter(pending=False).select_related('organisation', 'usual_role').annotate(
         n_projects=Count('project_links__project', distinct=True),
         n_customers=Count('project_links__project__customer', distinct=True))
     if q:
@@ -170,7 +170,8 @@ def crm_contacts(request):
         people = _filtered_people(request)
         ctx['people'] = people
     ctx['all_orgs'] = list(CrmOrganisation.objects.values_list('name', flat=True).order_by('name'))
-    ctx['n_people'] = CrmPerson.objects.count()
+    ctx['n_people'] = CrmPerson.objects.filter(pending=False).count()
+    ctx['pending'] = list(CrmPerson.objects.filter(pending=True).order_by('-created_at', 'name')) if view != 'companies' else []
     ctx['n_orgs'] = CrmOrganisation.objects.count()
     return render(request, 'projects/crm_contacts.html', ctx)
 

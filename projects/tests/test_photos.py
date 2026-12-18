@@ -656,3 +656,132 @@ class CrmAddAndExportTests(PhotoBase):
         for s in ('+ Add person', '+ Add company', '⬇ Excel', '⬇ CSV', '📋 Copy emails', 'class="ex-tick"', 'data-email="d@arch.com"'):
             self.assertIn(s, h)
         self.assertIn('Arch Ltd', h)
+
+
+EML = b"""From: "Dianna Smith" <dianna@archltd.co.uk>
+To: Tasos <tasos@ezrshelving.com>, "Brown, Bob" <bob@buildit.com>
+Cc: "Sam" <sam@gmail.com>, noreply@system.com, jo.green@archltd.co.uk
+Subject: Unit 5 drawings
+Date: Fri, 18 Dec 2026 10:00:00 +0000
+Content-Type: text/plain; charset=utf-8
+
+Hi Tasos,
+
+Drawings attached.
+
+Kind regards
+
+Dianna Smith
+Senior Architect
+Arch Ltd
+01865 123456
+"""
+
+
+class CrmEmailTests(PhotoBase):
+    def setUp(self):
+        super().setUp()
+        from projects.models import CrmOrganisation, CrmPerson
+        self.org = CrmOrganisation.objects.create(name='Arch Limited', org_type='architect')
+        CrmPerson.objects.create(name='Old Colleague', organisation=self.org, email='old@archltd.co.uk')
+
+    def upload(self, data=EML, name='a.eml'):
+        f = SimpleUploadedFile(name, data, content_type='message/rfc822')
+        return self.client.post('/crm/email/upload/', {'files': f})
+
+    def test_reads_from_to_cc_and_skips_own_and_noreply(self):
+        from projects.models import CrmPerson
+        r = self.upload()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['added'], 4 - 0 if False else 4)    # dianna, bob, sam, jo
+        self.assertEqual(r.json()['skipped'], 2)                       # tasos (own domain) + noreply
+        names = set(CrmPerson.objects.filter(pending=True).values_list('name', flat=True))
+        self.assertEqual(names, {'Dianna Smith', 'Bob Brown', 'Sam', 'Jo Green'})
+
+    def test_company_from_existing_people_and_guess_and_freemail(self):
+        from projects.models import CrmPerson
+        self.upload()
+        d = CrmPerson.objects.get(email='dianna@archltd.co.uk')
+        self.assertEqual(d.pending_company, 'Arch Limited')     # matched through an existing person's email ending
+        self.assertFalse(d.pending_guess)
+        b = CrmPerson.objects.get(email='bob@buildit.com')
+        self.assertEqual((b.pending_company, b.pending_guess), ('Buildit', True))
+        s = CrmPerson.objects.get(email='sam@gmail.com')
+        self.assertEqual((s.pending_company, s.pending_guess), ('', False))
+
+    def test_signature_phone_and_job_title(self):
+        from projects.models import CrmPerson
+        self.upload()
+        d = CrmPerson.objects.get(email='dianna@archltd.co.uk')
+        self.assertEqual(d.job_title, 'Senior Architect')
+        self.assertEqual(d.phone, '01865 123456')
+        self.assertIn('Unit 5 drawings', d.source_note)
+
+    def test_pending_hidden_until_confirmed_and_not_exported(self):
+        self.upload()
+        h = self.client.get('/crm/').content.decode()
+        self.assertIn('To confirm (4)', h)
+        self.assertIn('Drag an email here', h)
+        self.assertNotIn('Bob Brown</a>', h)
+        csv = self.client.get('/crm/export/csv/').content.decode('utf-8-sig')
+        self.assertNotIn('Bob Brown', csv)
+        self.assertEqual(self.client.get('/crm/search/?q=Bob').json()['people'], [])
+
+    def test_confirm_edits_creates_company_and_note(self):
+        from projects.models import CrmNote, CrmOrganisation, CrmPerson
+        self.upload()
+        b = CrmPerson.objects.get(email='bob@buildit.com')
+        r = self.client.post('/crm/pending/%d/confirm/' % b.pk, {'name': 'Bob Brown', 'company': 'Build It Ltd',
+                                                                  'email': 'bob@buildit.com', 'phone': '07', 'job_title': 'PM'})
+        self.assertEqual(r.status_code, 200)
+        b.refresh_from_db()
+        self.assertFalse(b.pending)
+        self.assertEqual(b.organisation.name, 'Build It Ltd')
+        self.assertEqual(CrmNote.objects.get(person=b).kind, 'email')
+        self.assertIn('Bob Brown', self.client.get('/crm/').content.decode())
+
+    def test_confirm_blocks_duplicate_and_discard(self):
+        from projects.models import CrmPerson
+        self.upload()
+        j = CrmPerson.objects.get(email='jo.green@archltd.co.uk')
+        CrmPerson.objects.create(name='Other Jo', email='JO.green@archltd.co.uk')
+        r = self.client.post('/crm/pending/%d/confirm/' % j.pk, {'name': 'Jo', 'email': 'jo.green@archltd.co.uk'})
+        self.assertEqual(r.status_code, 409)
+        self.client.post('/crm/pending/%d/discard/' % j.pk)
+        self.assertFalse(CrmPerson.objects.filter(pk=j.pk).exists())
+
+    def test_second_upload_reports_existing_and_does_not_duplicate(self):
+        from projects.models import CrmPerson
+        self.upload()
+        r = self.upload()
+        self.assertEqual(r.json()['added'], 0)
+        self.assertEqual(len(r.json()['existing']), 4)
+        self.assertEqual(CrmPerson.objects.filter(email='bob@buildit.com').count(), 1)
+
+    def test_msg_reader_with_fake_ole(self):
+        import sys, types
+        streams = {'__substg1.0_0037001F': 'Hello', '__substg1.0_1000001F': 'Body',
+                   '__substg1.0_007D001F': 'From: A Person <a@corp.com>\r\nTo: z@ezrshelving.com\r\nCc: C Two <c@corp.com>\r\n'}
+
+        class Ole:
+            def __init__(self, f): pass
+            def exists(self, p): return p in streams
+            def openstream(self, p): return io.BytesIO(streams[p].encode('utf-16-le'))
+            def listdir(self, **k): return []
+            def close(self): pass
+        fake = types.ModuleType('olefile'); fake.OleFileIO = Ole
+        old = sys.modules.get('olefile'); sys.modules['olefile'] = fake
+        try:
+            from projects.views.crm_email import read_email
+            subject, date, pairs, body = read_email('x.msg', b'whatever')
+        finally:
+            if old: sys.modules['olefile'] = old
+            else: del sys.modules['olefile']
+        self.assertEqual(subject, 'Hello')
+        self.assertEqual({a for _, a in pairs}, {'a@corp.com', 'z@ezrshelving.com', 'c@corp.com'})
+
+    def test_needs_superuser_and_a_file(self):
+        self.assertEqual(self.client.post('/crm/email/upload/', {}).status_code, 400)
+        User.objects.create_user('norm2', password='x')
+        self.client.logout(); self.client.login(username='norm2', password='x')
+        self.assertEqual(self.upload().status_code, 403)

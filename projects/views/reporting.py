@@ -971,7 +971,7 @@ def so_search(request):
         ]
         if request.user.is_superuser:
             from ..models import CrmPerson, CrmOrganisation
-            for pr in CrmPerson.objects.filter(Q(name__icontains=q) | Q(organisation__name__icontains=q)).select_related('organisation')[:5]:
+            for pr in CrmPerson.objects.filter(pending=False).filter(Q(name__icontains=q) | Q(organisation__name__icontains=q)).select_related('organisation')[:5]:
                 results.append({'type': 'person', 'id': pr.id, 'name': pr.name,
                                 'sub': (pr.organisation.name if pr.organisation else '') + (' · ' + pr.job_title if pr.job_title else '')})
             for og in CrmOrganisation.objects.filter(name__icontains=q)[:4]:

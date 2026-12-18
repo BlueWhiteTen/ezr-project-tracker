@@ -1702,6 +1702,11 @@ class CrmPerson(models.Model):
                                    help_text='Pre-filled when this person is added to a new project')
     customer_contact = models.OneToOneField('CustomerContact', null=True, blank=True, on_delete=models.SET_NULL, related_name='crm_person',
                                             help_text='Set when this person came from an existing customer contact')
+    # Suggested from a dragged-in email: waits in the "To confirm" list until the user confirms it
+    pending         = models.BooleanField(default=False)
+    pending_company = models.CharField(max_length=200, blank=True)
+    pending_guess   = models.BooleanField(default=False, help_text='The company was guessed from the email ending')
+    source_note     = models.CharField(max_length=300, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

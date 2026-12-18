@@ -29,6 +29,36 @@
   <button type="button" class="btn btn-ghost btn-sm" onclick="copyEmails()">📋 Copy emails</button>
   {% endif %}
 </div>
+{% if view != 'companies' %}
+<div id="email-drop" class="crm-drop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="dropEmail(event)" onclick="document.getElementById('email-file').click()">
+  ✉ <b>Drag an email here</b> from Outlook to find the people on it (From, To and CC), or click to choose a saved email (.eml or .msg)
+  <div id="email-status" style="font-size:.8rem;margin-top:.3rem;color:var(--mut);"></div>
+  <input type="file" id="email-file" accept=".eml,.msg" multiple style="display:none;" onchange="sendEmails(this.files)">
+</div>
+{% if pending %}
+<div class="crm-card" style="border-color:var(--acc);">
+  <div class="crm-row" style="margin-top:0;"><h2 style="margin:0;flex:1;">To confirm ({{ pending|length }})</h2>
+    <button type="button" class="btn btn-primary btn-sm" onclick="confirmTicked()">✔ Confirm ticked</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="discardTicked()">🗑 Discard ticked</button></div>
+  <p style="color:var(--mut);font-size:.8rem;margin:.2rem 0 .5rem;">Check and edit the details, then confirm. Confirmed people join the main list below.</p>
+  <table class="crm-table">
+    <tr><th style="width:28px;"><input type="checkbox" onclick="document.querySelectorAll('.pd-tick').forEach(c=>c.checked=this.checked)"></th><th>Name</th><th>Company</th><th>Email</th><th>Phone</th><th>Job title</th><th>Role</th><th></th></tr>
+    {% for p in pending %}
+    <tr class="pd-row" data-id="{{ p.pk }}">
+      <td><input type="checkbox" class="pd-tick" checked></td>
+      <td><input class="crm-in pd-name" value="{{ p.name }}" style="width:100%;min-width:120px;"><small style="display:block;color:var(--mut);font-size:.7rem;" title="{{ p.source_note }}">{{ p.source_note|truncatechars:60 }}</small></td>
+      <td><input class="crm-in pd-company" list="org-list" value="{{ p.pending_company }}" style="width:100%;min-width:120px;{% if p.pending_guess %}border-color:var(--acc);{% endif %}">{% if p.pending_guess %}<small style="color:var(--acc);font-size:.7rem;">guessed from email</small>{% endif %}</td>
+      <td><input class="crm-in pd-email" value="{{ p.email }}" style="width:100%;min-width:150px;"></td>
+      <td><input class="crm-in pd-phone" value="{{ p.phone }}" style="width:100%;min-width:100px;"></td>
+      <td><input class="crm-in pd-job" value="{{ p.job_title }}" style="width:100%;min-width:100px;"></td>
+      <td><select class="crm-in pd-role"><option value="">(none)</option>{% for r in roles %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></td>
+      <td style="white-space:nowrap;"><button type="button" class="btn btn-primary btn-sm" onclick="confirmRow(this.closest('tr'))">Confirm</button> <button type="button" class="btn btn-ghost btn-sm" onclick="discardRow(this.closest('tr'))">Discard</button><div class="pd-err" style="color:var(--red);font-size:.72rem;"></div></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% endif %}
 <div class="crm-card">
 {% if view == 'companies' %}
   <table class="crm-table">
@@ -132,6 +162,46 @@ function copyEmails(){
   if (navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt, done)); } else fallbackCopy(txt, done);
 }
 function fallbackCopy(txt, done){ const a = document.createElement('textarea'); a.value = txt; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); done(); } catch(e){ prompt('Copy these addresses:', txt); } a.remove(); }
+
+// ── Drag an email in ──
+function dropEmail(ev){ ev.preventDefault(); ev.currentTarget.classList.remove('on'); sendEmails(ev.dataTransfer.files); }
+function sendEmails(files){
+  const st = document.getElementById('email-status');
+  if (!files || !files.length){ st.style.color = 'var(--red)'; st.textContent = 'Nothing was received from that drag. Save the email from Outlook (File > Save As) and click here to choose the file instead.'; return; }
+  const fd = new FormData(); Array.from(files).forEach(f => fd.append('files', f));
+  st.style.color = 'var(--mut)'; st.textContent = 'Reading...';
+  fetch("{% url 'crm_email_upload' %}", {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    if (!d.ok){ st.style.color = 'var(--red)'; st.textContent = d.error || 'That did not work'; return; }
+    let m = d.added + ' new ' + (d.added === 1 ? 'person' : 'people') + ' to confirm';
+    if (d.existing.length) m += '. Already in Contacts: ' + d.existing.join(', ');
+    if (d.errors.length) m += '. ' + d.errors.join('; ');
+    sessionStorage.setItem('crmEmailMsg', m);
+    location.reload();
+  }).catch(() => { st.style.color = 'var(--red)'; st.textContent = 'That did not work'; });
+}
+(function(){ const m = sessionStorage.getItem('crmEmailMsg'), st = document.getElementById('email-status'); if (m && st){ st.style.color = 'var(--txt)'; st.textContent = m; sessionStorage.removeItem('crmEmailMsg'); } })();
+function rowData(tr){
+  const g = c => tr.querySelector(c).value.trim(), f = new URLSearchParams();
+  f.set('name', g('.pd-name')); f.set('company', g('.pd-company')); f.set('email', g('.pd-email'));
+  f.set('phone', g('.pd-phone')); f.set('job_title', g('.pd-job')); f.set('role', g('.pd-role'));
+  return f;
+}
+function post(url, f){ return fetch(url, {method:'POST', headers:{'X-CSRFToken':CSRF,'Content-Type':'application/x-www-form-urlencoded'}, body:f || ''}).then(r => r.json()); }
+function confirmRow(tr, quiet){
+  return post('/crm/pending/' + tr.dataset.id + '/confirm/', rowData(tr)).then(d => {
+    if (d.ok){ if (!quiet) location.reload(); return true; }
+    tr.querySelector('.pd-err').textContent = d.error || 'That did not work'; return false;
+  });
+}
+function discardRow(tr, quiet){ return post('/crm/pending/' + tr.dataset.id + '/discard/').then(() => { if (!quiet) location.reload(); return true; }); }
+async function eachTicked(fn){
+  const rows = Array.from(document.querySelectorAll('.pd-row')).filter(r => r.querySelector('.pd-tick').checked);
+  if (!rows.length){ alert('Tick at least one person first.'); return; }
+  let bad = 0; for (const r of rows){ if (!(await fn(r, true))) bad++; }
+  if (!bad) location.reload();
+}
+function confirmTicked(){ eachTicked(confirmRow); }
+function discardTicked(){ if (confirm('Discard the ticked suggestions?')) eachTicked(discardRow); }
 updCount();
 </script>
 {% endblock %}
