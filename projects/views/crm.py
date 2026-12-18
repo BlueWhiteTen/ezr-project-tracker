@@ -81,7 +81,8 @@ def _org_for_customer(cp):
 @require_POST
 def project_people_add(request, pk):
     project = get_object_or_404(Project, pk=pk)
-    role = ContactRole.objects.filter(pk=request.POST.get('role')).first()
+    rid = request.POST.get('role') or ''
+    role = ContactRole.objects.filter(pk=rid).first() if rid.isdigit() else None
     person = None
     if (request.POST.get('person') or '').isdigit():
         person = CrmPerson.objects.filter(pk=request.POST['person']).first()

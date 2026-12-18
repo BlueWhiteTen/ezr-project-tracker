@@ -485,6 +485,14 @@ class CrmTests(PhotoBase):
         self.assertEqual(self.client.get('/crm/search/?q=Dana').json()['contacts'], [])        # no longer offered twice
         self.assertContains(self.client.get(f'/customers/{cp.pk}/'), 'Other people on this customer')
 
+    def test_person_can_be_added_without_a_role(self):
+        from projects.models import CrmPerson, ProjectPerson
+        r = self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'No Role Nina', 'role': ''})
+        self.assertTrue(r.json()['ok'])
+        self.assertIsNone(ProjectPerson.objects.get(person__name='No Role Nina').role)
+        p = CrmPerson.objects.get(name='No Role Nina')
+        self.assertTrue(self.client.post(f'/project/{self.project.pk}/people/add/', {'person': p.pk, 'role': ''}).json()['ok'] is False)
+
     def test_superusers_only(self):
         User.objects.create_user('plain5', password='x'); self.client.login(username='plain5', password='x')
         for u in ('/crm/', '/crm/roles/', f'/project/{self.project.pk}/people/'):
