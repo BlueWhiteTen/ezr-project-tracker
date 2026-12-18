@@ -130,3 +130,4 @@ from .crm import (
     crm_contacts, crm_person, crm_company, crm_roles, crm_roles_save, crm_note_add, crm_note_delete, crm_person_create, crm_company_create, crm_export,
 )
 from .crm_email import crm_email_upload, crm_pending_confirm, crm_pending_discard
+from .project_emails import project_emails, project_email_upload, project_email_attachment, project_email_delete, project_email_resolve

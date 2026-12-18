@@ -1,0 +1,22 @@
+function rowData(tr){
+  const g = c => tr.querySelector(c).value.trim(), f = new URLSearchParams();
+  f.set('name', g('.pd-name')); f.set('company', g('.pd-company')); f.set('email', g('.pd-email'));
+  f.set('phone', g('.pd-phone')); f.set('job_title', g('.pd-job')); f.set('role', g('.pd-role'));
+  return f;
+}
+function post(url, f){ return fetch(url, {method:'POST', headers:{'X-CSRFToken':CSRF,'Content-Type':'application/x-www-form-urlencoded'}, body:f || ''}).then(r => r.json()); }
+function confirmRow(tr, quiet){
+  return post('/crm/pending/' + tr.dataset.id + '/confirm/', rowData(tr)).then(d => {
+    if (d.ok){ if (!quiet) location.reload(); return true; }
+    tr.querySelector('.pd-err').textContent = d.error || 'That did not work'; return false;
+  });
+}
+function discardRow(tr, quiet){ return post('/crm/pending/' + tr.dataset.id + '/discard/').then(() => { if (!quiet) location.reload(); return true; }); }
+async function eachTicked(fn){
+  const rows = Array.from(document.querySelectorAll('.pd-row')).filter(r => r.querySelector('.pd-tick').checked);
+  if (!rows.length){ alert('Tick at least one person first.'); return; }
+  let bad = 0; for (const r of rows){ if (!(await fn(r, true))) bad++; }
+  if (!bad) location.reload();
+}
+function confirmTicked(){ eachTicked(confirmRow); }
+function discardTicked(){ if (confirm('Discard the ticked suggestions?')) eachTicked(discardRow); }

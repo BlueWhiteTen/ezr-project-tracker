@@ -8,7 +8,7 @@ from email.utils import getaddresses
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
-from ..models import ContactRole, CrmNote, CrmOrganisation, CrmPerson
+from ..models import ContactRole, CrmNote, CrmOrganisation, CrmPerson, ProjectPerson
 from .crm import _clean, superuser_only
 
 OWN_DOMAINS = {'ezrshelving.com'}
@@ -24,9 +24,36 @@ MAX_BYTES = 15 * 1024 * 1024
 
 # ── reading the email file ──────────────────────────────────────────────────────
 
-def _parse_eml(data):
+def _norm_id(v):
+    return re.sub(r'\s+', '', (v or '')).strip('<>').lower()
+
+
+def _ids(v):
+    return [_norm_id(x) for x in re.findall(r'<[^<>\s]+>', v or '')]
+
+
+def _html_to_text(html_text):
+    import html as _html
+    t = re.sub(r'(?is)<(script|style).*?</\1>', '', html_text)
+    t = re.sub(r'(?i)<(br|/p|/div|/tr|/li)\s*/?>', '\n', t)
+    t = _html.unescape(re.sub(r'<[^>]+>', ' ', t))
+    return re.sub(r'\n\s*\n\s*\n+', '\n\n', re.sub(r'[ \t\xa0]+', ' ', t)).strip()
+
+
+def _headers_info(get_all, get):
+    """Everything we keep from the message headers (works for .eml and for .msg transport headers)."""
+    pairs = getaddresses([str(h) for k in ('from', 'to', 'cc') for h in (get_all(k) or [])])
+    refs = _ids(str(get('references') or '')) + _ids(str(get('in-reply-to') or ''))
+    mid = (_ids(str(get('message-id') or '')) or [''])[0]
+    return {'pairs': pairs, 'message_id': mid, 'refs': [r for r in dict.fromkeys(refs) if r != mid],
+            'from_text': str(get('from') or ''), 'to_text': str(get('to') or ''), 'cc_text': str(get('cc') or ''),
+            'date': str(get('date') or '')}
+
+
+def _parse_eml_full(data):
     msg = BytesParser(policy=policy.default).parsebytes(data)
-    pairs = getaddresses([str(h) for h in (msg.get_all('from') or []) + (msg.get_all('to') or []) + (msg.get_all('cc') or [])])
+    info = _headers_info(msg.get_all, msg.get)
+    info['subject'] = str(msg.get('subject') or '')
     body = ''
     part = msg.get_body(preferencelist=('plain', 'html'))
     if part is not None:
@@ -35,15 +62,37 @@ def _parse_eml(data):
         except Exception:
             body = ''
         if part.get_content_type() == 'text/html':
-            body = re.sub(r'<(br|/p|/div|/tr)\s*/?>', '\n', body, flags=re.I)
-            body = re.sub(r'<[^>]+>', ' ', body)
-    return str(msg.get('subject') or ''), str(msg.get('date') or ''), pairs, body
+            body = _html_to_text(body)
+    info['body'] = body
+    atts = []
+    for part in msg.iter_attachments():
+        try:
+            if part.get_content_type() == 'message/rfc822':
+                inner = part.get_payload()[0] if part.get_payload() else None
+                payload = inner.as_bytes() if inner is not None else b''
+                name = (str(inner.get('subject') or 'attached email') if inner is not None else 'attached email')[:120] + '.eml'
+            else:
+                payload = part.get_payload(decode=True) or b''
+                name = part.get_filename() or ''
+            if not name or not payload:
+                continue
+            mime = part.get_content_type()
+            if part.get_content_disposition() == 'inline' and mime.startswith('image/') and len(payload) < 50000:
+                continue                                     # signature logos and similar
+            atts.append((name[:255], mime, payload))
+        except Exception:
+            continue
+    info['attachments'] = atts
+    return info
 
 
-def _parse_msg(data):
+def _parse_msg_full(data):
     import io
     import olefile                      # only needed for Outlook .msg files
     ole = olefile.OleFileIO(io.BytesIO(data))
+
+    def raw(path):
+        return ole.openstream(path).read() if ole.exists(path) else None
 
     def stream(path):
         for suffix, enc in (('001F', 'utf-16-le'), ('001E', 'latin-1')):
@@ -53,31 +102,54 @@ def _parse_msg(data):
         return ''
     subject = stream('__substg1.0_0037')
     body = stream('__substg1.0_1000')
+    if not body:
+        rtf_html = raw('__substg1.0_1013' + '0102')
+        if rtf_html:
+            body = _html_to_text(rtf_html.decode('utf-8', 'ignore'))
     headers = stream('__substg1.0_007D')
-    pairs = []
+    info = {'subject': subject, 'body': body}
     if headers:
         hdr = BytesParser(policy=policy.default).parsebytes(headers.encode('utf-8', 'ignore') + b'\n\n')
-        pairs = getaddresses([str(h) for h in (hdr.get_all('from') or []) + (hdr.get_all('to') or []) + (hdr.get_all('cc') or [])])
-        date = str(hdr.get('date') or '')
+        info.update(_headers_info(hdr.get_all, hdr.get))
     else:
-        date = ''
-    if not pairs:
+        info.update({'pairs': [], 'message_id': '', 'refs': [], 'from_text': '', 'to_text': '', 'cc_text': '', 'date': ''})
+    if not info['pairs']:
         sender_addr = stream('__substg1.0_5D01') or stream('__substg1.0_0C1F')
+        sender_name = stream('__substg1.0_0C1A')
         if sender_addr:
-            pairs.append((stream('__substg1.0_0C1A'), sender_addr))
+            info['pairs'].append((sender_name, sender_addr))
+            info['from_text'] = f'{sender_name} <{sender_addr}>'.strip()
+        tos = []
         for entry in ole.listdir(storages=True, streams=False):
-            if entry and entry[0].startswith('__recip_version1.0_'):
+            if entry and entry[0].startswith('__recip_version1.0_') and len(entry) == 1:
                 base = entry[0] + '/'
                 addr = stream(base + '__substg1.0_39FE') or stream(base + '__substg1.0_3003')
-                pairs.append((stream(base + '__substg1.0_3001'), addr))
+                name = stream(base + '__substg1.0_3001')
+                info['pairs'].append((name, addr))
+                tos.append(f'{name} <{addr}>'.strip())
+        info['to_text'] = ', '.join(tos)
+    atts = []
+    for entry in ole.listdir(storages=True, streams=False):
+        if entry and entry[0].startswith('__attach_version1.0_') and len(entry) == 1:
+            base = entry[0] + '/'
+            name = stream(base + '__substg1.0_3707') or stream(base + '__substg1.0_3704')
+            payload = raw(base + '__substg1.0_37010102')
+            if name and payload:
+                atts.append((name[:255], stream(base + '__substg1.0_370E') or 'application/octet-stream', payload))
     ole.close()
-    return subject, date, pairs, body
+    info['attachments'] = atts
+    return info
+
+
+def read_email_full(name, data):
+    if name.lower().endswith('.msg') or data[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+        return _parse_msg_full(data)
+    return _parse_eml_full(data)
 
 
 def read_email(name, data):
-    if name.lower().endswith('.msg') or data[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
-        return _parse_msg(data)
-    return _parse_eml(data)
+    i = read_email_full(name, data)
+    return i['subject'], i['date'], i['pairs'], i['body']
 
 
 # ── turning addresses into suggested people ─────────────────────────────────────
@@ -144,11 +216,17 @@ def _find_company(domain, sig_company):
     return None, '', False
 
 
-def suggest_from_email(filename, data):
-    """Create pending people for everyone on the email. Returns (subject, added, existing, skipped)."""
-    subject, date, pairs, body = read_email(filename, data)
+def suggest_from_email(filename, data, project=None, info=None):
+    """Create pending people for everyone on the email (and put them on the project, if given).
+    Returns (subject, added, existing, skipped)."""
+    info = info or read_email_full(filename, data)
+    subject, date, pairs, body = info['subject'], info['date'], info['pairs'], info['body']
     note = ('Email: ' + subject)[:260] + (' (' + date[:25] + ')' if date else '')
     seen, added, existing, skipped = set(), [], [], 0
+
+    def on_project(person):
+        if project is not None:
+            ProjectPerson.objects.get_or_create(project=project, person=person, role=None)
     for display, addr in pairs:
         addr = (addr or '').strip().lower()
         if '@' not in addr or addr in seen:
@@ -161,6 +239,7 @@ def suggest_from_email(filename, data):
         dup = CrmPerson.objects.filter(email__iexact=addr).first()
         if dup:
             existing.append(dup.name)
+            on_project(dup)
             continue
         name = (display or '').strip().strip('"\'') or _name_from_address(addr)
         if ',' in name:                                     # "Smith, John" -> "John Smith"
@@ -168,9 +247,11 @@ def suggest_from_email(filename, data):
             name = (b + ' ' + a).strip()
         sig = _signature_bits(name, body)
         org, company, guessed = _find_company(dom, sig.get('company', ''))
-        added.append(CrmPerson.objects.create(name=name[:200], email=addr[:254], phone=sig.get('phone', '')[:40],
-                                              job_title=sig.get('job', '')[:100], pending=True,
-                                              pending_company=company[:200], pending_guess=guessed, source_note=note))
+        person = CrmPerson.objects.create(name=name[:200], email=addr[:254], phone=sig.get('phone', '')[:40],
+                                          job_title=sig.get('job', '')[:100], pending=True,
+                                          pending_company=company[:200], pending_guess=guessed, source_note=note)
+        on_project(person)
+        added.append(person)
     return subject, added, existing, skipped
 
 

@@ -1,0 +1,23 @@
+{% if pending %}
+<div class="crm-card" style="border-color:var(--acc);">
+  <div class="crm-row" style="margin-top:0;"><h2 style="margin:0;flex:1;">To confirm ({{ pending|length }})</h2>
+    <button type="button" class="btn btn-primary btn-sm" onclick="confirmTicked()">✔ Confirm ticked</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="discardTicked()">🗑 Discard ticked</button></div>
+  <p style="color:var(--mut);font-size:.8rem;margin:.2rem 0 .5rem;">Check and edit the details, then confirm. Confirmed people join the main list below.</p>
+  <table class="crm-table">
+    <tr><th style="width:28px;"><input type="checkbox" onclick="document.querySelectorAll('.pd-tick').forEach(c=>c.checked=this.checked)"></th><th>Name</th><th>Company</th><th>Email</th><th>Phone</th><th>Job title</th><th>Role</th><th></th></tr>
+    {% for p in pending %}
+    <tr class="pd-row" data-id="{{ p.pk }}">
+      <td><input type="checkbox" class="pd-tick" checked></td>
+      <td><input class="crm-in pd-name" value="{{ p.name }}" style="width:100%;min-width:120px;"><small style="display:block;color:var(--mut);font-size:.7rem;" title="{{ p.source_note }}">{{ p.source_note|truncatechars:60 }}</small></td>
+      <td><input class="crm-in pd-company" list="org-list" value="{{ p.pending_company }}" style="width:100%;min-width:120px;{% if p.pending_guess %}border-color:var(--acc);{% endif %}">{% if p.pending_guess %}<small style="color:var(--acc);font-size:.7rem;">guessed from email</small>{% endif %}</td>
+      <td><input class="crm-in pd-email" value="{{ p.email }}" style="width:100%;min-width:150px;"></td>
+      <td><input class="crm-in pd-phone" value="{{ p.phone }}" style="width:100%;min-width:100px;"></td>
+      <td><input class="crm-in pd-job" value="{{ p.job_title }}" style="width:100%;min-width:100px;"></td>
+      <td><select class="crm-in pd-role"><option value="">(none)</option>{% for r in roles %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></td>
+      <td style="white-space:nowrap;"><button type="button" class="btn btn-primary btn-sm" onclick="confirmRow(this.closest('tr'))">Confirm</button> <button type="button" class="btn btn-ghost btn-sm" onclick="discardRow(this.closest('tr'))">Discard</button><div class="pd-err" style="color:var(--red);font-size:.72rem;"></div></td>
+    </tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}

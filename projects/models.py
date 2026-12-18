@@ -1744,3 +1744,41 @@ class CrmNote(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class ProjectEmail(models.Model):
+    """An email dragged onto a project (superusers only for now). One row per conversation: a newer copy of the
+    same thread replaces the stored text and keeps the older attachments."""
+    project    = models.ForeignKey('Project', on_delete=models.CASCADE, related_name='emails')
+    subject    = models.CharField(max_length=300, blank=True)
+    sender     = models.CharField(max_length=300, blank=True)
+    to_text    = models.TextField(blank=True)
+    cc_text    = models.TextField(blank=True)
+    sent_at    = models.DateTimeField(null=True, blank=True)
+    date_text  = models.CharField(max_length=60, blank=True)
+    body       = models.TextField(blank=True)
+    message_id = models.CharField(max_length=300, blank=True, db_index=True)
+    refs       = models.TextField(blank=True, help_text='Message-IDs of the earlier emails in this thread (space separated)')
+    attachments_note = models.CharField(max_length=200, blank=True)
+    update_of  = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='possible_updates',
+                                   help_text='Set when this looks like a newer copy of another email and needs a decision')
+    added_by   = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    added_at   = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-added_at']
+
+    def __str__(self):
+        return f"{self.subject} — {self.project}"
+
+
+class ProjectEmailAttachment(models.Model):
+    email     = models.ForeignKey(ProjectEmail, on_delete=models.CASCADE, related_name='attachments')
+    filename  = models.CharField(max_length=255)
+    mime      = models.CharField(max_length=100, blank=True)
+    size      = models.PositiveIntegerField(default=0)
+    file_data = StoredBinaryField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['filename']

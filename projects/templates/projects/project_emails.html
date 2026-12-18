@@ -1,0 +1,76 @@
+{% extends 'projects/base.html' %}
+{% block title %}Emails — {{ project.project_name }}{% endblock %}
+{% block content %}
+{% include "projects/_project_tabs.html" with active="emails" %}
+{% include "projects/_crm_style.html" %}
+<style>
+.em-row{border:1px solid var(--bdr);border-radius:var(--rad);margin:.5rem 0;background:var(--surf);}
+.em-row>summary{cursor:pointer;list-style:none;padding:.65rem .9rem;display:grid;grid-template-columns:110px 1fr;gap:.2rem .9rem;align-items:baseline;}
+.em-row>summary::-webkit-details-marker{display:none;}
+.em-date{color:var(--mut);font-size:.78rem;}
+.em-subj{font-weight:700;}
+.em-meta{color:var(--mut);font-size:.8rem;}
+.em-body{padding:.2rem .9rem .9rem;border-top:1px solid var(--bdr);}
+.em-text{white-space:pre-wrap;font-family:inherit;font-size:.85rem;margin:.6rem 0;max-height:480px;overflow:auto;background:var(--surf2,var(--surf));border:1px solid var(--bdr);border-radius:var(--rad);padding:.7rem .8rem;}
+.em-att a{display:inline-block;margin:.15rem .4rem .15rem 0;}
+.em-warn{background:var(--acc-bg);border:1px solid var(--acc);border-radius:var(--rad);padding:.5rem .7rem;margin:.5rem 0;font-size:.84rem;}
+</style>
+<div class="crm-card">
+  <div class="crm-row" style="margin-top:0;"><h2 style="margin:0;flex:1;">✉ Emails ({{ n_emails }})</h2>
+    <form method="get" class="crm-row" style="margin:0;"><input class="crm-in" name="q" value="{{ q }}" placeholder="Search emails and attachment names..." style="min-width:260px;">{% if q %}<a class="btn btn-ghost btn-sm" href="?">✕ Clear</a>{% endif %}</form></div>
+  <div id="email-drop" class="crm-drop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="dropEmail(event)" onclick="document.getElementById('email-file').click()">
+    ✉ <b>Drag an email here</b> from Outlook to keep it on this project (with its attachments), or click to choose a saved email (.eml or .msg)
+    <div id="email-status" style="font-size:.8rem;margin-top:.3rem;color:var(--mut);"></div>
+    <input type="file" id="email-file" accept=".eml,.msg" multiple style="display:none;" onchange="sendEmails(this.files)">
+  </div>
+  <p style="color:var(--mut);font-size:.78rem;margin:0 0 .4rem;">The people on each email are added to this project's 👥 People as “to confirm”. Drop the same conversation again later and the stored copy is updated with the newer replies. Superusers only for now.</p>
+</div>
+{% include "projects/_crm_pending.html" %}
+<datalist id="org-list">{% for n in all_orgs %}<option value="{{ n }}">{% endfor %}</datalist>
+{% for e in emails %}
+<details class="em-row">
+  <summary>
+    <span class="em-date">{% if e.sent_at %}{{ e.sent_at|date:"d M Y H:i" }}{% else %}{{ e.date_text|default:e.added_at|truncatechars:20 }}{% endif %}</span>
+    <span><span class="em-subj">{{ e.subject|default:"(no subject)" }}</span>{% if e.attachments.all %} <span class="crm-chip">📎 {{ e.attachments.all|length }}</span>{% endif %}{% if e.update_of %} <span class="crm-chip" style="background:var(--acc-bg);color:var(--acc);">possible update</span>{% endif %}<br><span class="em-meta">{{ e.sender|truncatechars:80 }}</span></span>
+  </summary>
+  <div class="em-body">
+    {% if e.update_of %}<div class="em-warn">Looks like a newer copy of “{{ e.update_of.subject }}” already stored. <a class="crm-l" href="#" onclick="resolveEmail({{ e.pk }},'replace');return false;">Replace the old one</a> (its attachments are kept) or <a class="crm-l" href="#" onclick="resolveEmail({{ e.pk }},'keep');return false;">keep both</a>.</div>{% endif %}
+    <div class="em-meta"><b>From:</b> {{ e.sender }}<br>{% if e.to_text %}<b>To:</b> {{ e.to_text }}<br>{% endif %}{% if e.cc_text %}<b>CC:</b> {{ e.cc_text }}<br>{% endif %}<b>Date:</b> {{ e.date_text }}{% if e.updated_at|date:"Ymd" != e.added_at|date:"Ymd" %} · updated {{ e.updated_at|date:"d M Y" }}{% endif %}</div>
+    <div class="em-text">{{ e.body }}</div>
+    {% if e.attachments.all %}<div class="em-att"><b style="font-size:.8rem;">Attachments</b><br>{% for a in e.attachments.all %}<a class="btn btn-ghost btn-sm" href="{% url 'project_email_attachment' project.pk a.pk %}">⬇ {{ a.filename }} <small>({{ a.size|filesizeformat }})</small></a>{% endfor %}</div>{% endif %}
+    {% if e.attachments_note %}<div class="em-meta" style="color:var(--red);">{{ e.attachments_note }}</div>{% endif %}
+    <div style="text-align:right;margin-top:.5rem;"><button type="button" class="btn btn-ghost btn-sm" onclick="deleteEmail({{ e.pk }})">🗑 Delete email</button></div>
+  </div>
+</details>
+{% empty %}
+<div class="crm-card" style="color:var(--mut);">{% if q %}No emails match that search.{% else %}No emails stored on this project yet. Drag one onto the box above.{% endif %}</div>
+{% endfor %}
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+function dropEmail(ev){ ev.preventDefault(); ev.currentTarget.classList.remove('on'); sendEmails(ev.dataTransfer.files); }
+function sendEmails(files){
+  const st = document.getElementById('email-status');
+  if (!files || !files.length){ st.style.color = 'var(--red)'; st.textContent = 'Nothing was received from that drag. Save the email from Outlook (File > Save As) and click here to choose the file instead.'; return; }
+  const fd = new FormData(); Array.from(files).forEach(f => fd.append('files', f));
+  st.style.color = 'var(--mut)'; st.textContent = 'Reading and saving...';
+  fetch("{% url 'project_email_upload' project.pk %}", {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    if (!d.ok){ st.style.color = 'var(--red)'; st.textContent = d.error || 'That did not work'; return; }
+    const parts = [];
+    if (d.new) parts.push(d.new + ' stored');
+    if (d.updated) parts.push(d.updated + ' updated with newer replies');
+    if (d.maybe) parts.push(d.maybe + ' may be an update (see the box inside it)');
+    if (d.duplicate) parts.push(d.duplicate + ' already stored');
+    if (d.people) parts.push(d.people + ' new ' + (d.people === 1 ? 'person' : 'people') + ' to confirm');
+    if (d.errors.length) parts.push(d.errors.join('; '));
+    sessionStorage.setItem('projEmailMsg', parts.join('. ') || 'Nothing to add');
+    location.reload();
+  }).catch(() => { st.style.color = 'var(--red)'; st.textContent = 'That did not work'; });
+}
+(function(){ const m = sessionStorage.getItem('projEmailMsg'), st = document.getElementById('email-status'); if (m && st){ st.style.color = 'var(--txt)'; st.textContent = m; sessionStorage.removeItem('projEmailMsg'); } })();
+{% include "projects/_crm_pending_js.html" %}
+function resolveEmail(id, action){ post('/project/{{ project.pk }}/emails/' + id + '/resolve/', new URLSearchParams({action: action})).then(() => location.reload()); }
+function deleteEmail(id){ if (confirm('Delete this email and its attachments from the project? This cannot be undone.')) post('/project/{{ project.pk }}/emails/' + id + '/delete/').then(() => location.reload()); }
+</script>
+{% endblock %}

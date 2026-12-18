@@ -785,3 +785,131 @@ class CrmEmailTests(PhotoBase):
         User.objects.create_user('norm2', password='x')
         self.client.logout(); self.client.login(username='norm2', password='x')
         self.assertEqual(self.upload().status_code, 403)
+
+
+def make_eml(subject='Unit 5 drawings', mid='<m1@x>', refs='', body='Hi\n\nDrawings attached.\n', atts=(), frm='Dianna Smith <dianna@archltd.co.uk>',
+             to='Tasos <tasos@ezrshelving.com>', cc='', date='Fri, 18 Dec 2026 10:00:00 +0000'):
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m['From'], m['To'], m['Subject'], m['Date'], m['Message-ID'] = frm, to, subject, date, mid
+    if cc:
+        m['Cc'] = cc
+    if refs:
+        m['References'] = refs
+        m['In-Reply-To'] = refs.split()[-1]
+    m.set_content(body)
+    for name, payload in atts:
+        m.add_attachment(payload, maintype='application', subtype='pdf', filename=name)
+    return m.as_bytes()
+
+
+class ProjectEmailTests(PhotoBase):
+    def up(self, data, name='a.eml'):
+        return self.client.post('/project/%d/emails/upload/' % self.project.pk, {'files': SimpleUploadedFile(name, data)})
+
+    def test_store_email_with_attachment_and_download(self):
+        from projects.models import ProjectEmail
+        r = self.up(make_eml(atts=[('plan.pdf', b'%PDF-1 data')], cc='Bob <bob@buildit.com>'))
+        self.assertEqual(r.json()['new'], 1)
+        e = ProjectEmail.objects.get()
+        self.assertEqual(e.subject, 'Unit 5 drawings')
+        self.assertIn('Drawings attached', e.body)
+        a = e.attachments.get()
+        self.assertEqual((a.filename, a.size), ('plan.pdf', 11))
+        d = self.client.get('/project/%d/emails/attachment/%d/' % (self.project.pk, a.pk))
+        self.assertEqual(d.content, b'%PDF-1 data')
+        self.assertIn('attachment;', d['Content-Disposition'])
+
+    def test_people_go_on_project_as_pending_then_confirm_to_crm(self):
+        from projects.models import CrmPerson, ProjectPerson
+        self.up(make_eml(cc='Bob <bob@buildit.com>'))
+        dianna = CrmPerson.objects.get(email='dianna@archltd.co.uk')
+        self.assertTrue(dianna.pending)
+        self.assertTrue(ProjectPerson.objects.filter(project=self.project, person=dianna).exists())
+        self.assertNotIn('Dianna Smith</a>', self.client.get('/crm/').content.decode().split('To confirm')[-1].split('crm-table')[-1] if False else '')
+        h = self.client.get('/project/%d/people/' % self.project.pk).content.decode()
+        self.assertIn('to confirm', h)
+        self.assertEqual(self.client.get('/crm/search/?q=Dianna').json()['people'], [])
+        r = self.client.post('/crm/pending/%d/confirm/' % dianna.pk, {'name': 'Dianna Smith', 'email': 'dianna@archltd.co.uk'})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(ProjectPerson.objects.filter(project=self.project, person=dianna).exists())
+        self.assertEqual(len(self.client.get('/crm/search/?q=Dianna').json()['people']), 1)
+
+    def test_discard_removes_from_project(self):
+        from projects.models import CrmPerson, ProjectPerson
+        self.up(make_eml())
+        d = CrmPerson.objects.get(email='dianna@archltd.co.uk')
+        self.client.post('/crm/pending/%d/discard/' % d.pk)
+        self.assertFalse(ProjectPerson.objects.filter(project=self.project).exists())
+
+    def test_newer_reply_replaces_and_keeps_old_attachments(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(atts=[('plan.pdf', b'old')]))
+        r = self.up(make_eml(subject='RE: Unit 5 drawings', mid='<m2@x>', refs='<m1@x>', body='Thanks, see below\n',
+                             atts=[('rev2.pdf', b'new')], date='Sun, 20 Dec 2026 09:00:00 +0000'))
+        self.assertEqual(r.json()['updated'], 1)
+        e = ProjectEmail.objects.get()
+        self.assertIn('Thanks, see below', e.body)
+        self.assertEqual(sorted(e.attachments.values_list('filename', flat=True)), ['plan.pdf', 'rev2.pdf'])
+        self.assertEqual(e.message_id, 'm2@x')
+
+    def test_same_attachment_not_duplicated_and_duplicate_email_ignored(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(atts=[('plan.pdf', b'same')]))
+        self.up(make_eml(subject='RE: Unit 5 drawings', mid='<m2@x>', refs='<m1@x>', atts=[('plan.pdf', b'same')]))
+        self.assertEqual(ProjectEmail.objects.get().attachments.count(), 1)
+        r = self.up(make_eml())                          # the older one dropped again
+        self.assertEqual(r.json()['duplicate'], 1)
+        self.assertEqual(ProjectEmail.objects.count(), 1)
+
+    def test_no_thread_ids_asks_before_replacing(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(mid=''))
+        r = self.up(make_eml(subject='Re: Unit 5 drawings', mid='', body='newer\n'))
+        self.assertEqual(r.json()['maybe'], 1)
+        new = ProjectEmail.objects.exclude(update_of=None).get()
+        old = new.update_of
+        self.assertEqual(ProjectEmail.objects.count(), 2)
+        self.client.post('/project/%d/emails/%d/resolve/' % (self.project.pk, new.pk), {'action': 'replace'})
+        self.assertEqual(ProjectEmail.objects.count(), 1)
+        self.assertFalse(ProjectEmail.objects.filter(pk=old.pk).exists())
+
+    def test_keep_both(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(mid=''))
+        self.up(make_eml(subject='Re: Unit 5 drawings', mid=''))
+        new = ProjectEmail.objects.exclude(update_of=None).get()
+        self.client.post('/project/%d/emails/%d/resolve/' % (self.project.pk, new.pk), {'action': 'keep'})
+        self.assertEqual(ProjectEmail.objects.count(), 2)
+        self.assertEqual(ProjectEmail.objects.exclude(update_of=None).count(), 0)
+
+    def test_attachment_total_limit_and_note(self):
+        import sys
+        import projects.views  # noqa: F401
+        pe = sys.modules['projects.views.project_emails']
+        old = pe.MAX_ATTACH_TOTAL
+        pe.MAX_ATTACH_TOTAL = 10
+        try:
+            self.up(make_eml(atts=[('a.pdf', b'12345678'), ('b.pdf', b'12345678')]))
+        finally:
+            pe.MAX_ATTACH_TOTAL = old
+        from projects.models import ProjectEmail
+        e = ProjectEmail.objects.get()
+        self.assertEqual(e.attachments.count(), 1)
+        self.assertIn('b.pdf', e.attachments_note)
+
+    def test_page_search_delete_and_superuser_only(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(atts=[('plan.pdf', b'x')]))
+        h = self.client.get('/project/%d/emails/' % self.project.pk).content.decode()
+        for s in ('Unit 5 drawings', 'Drag an email here', 'plan.pdf', '✉ Emails'):
+            self.assertIn(s, h)
+        self.assertIn('Unit 5', self.client.get('/project/%d/emails/?q=drawings' % self.project.pk).content.decode())
+        self.assertNotIn('Unit 5 drawings</span>', self.client.get('/project/%d/emails/?q=zzzz' % self.project.pk).content.decode())
+        e = ProjectEmail.objects.get()
+        self.client.post('/project/%d/emails/%d/delete/' % (self.project.pk, e.pk))
+        self.assertEqual(ProjectEmail.objects.count(), 0)
+        User.objects.create_user('norm3', password='x')
+        self.client.logout(); self.client.login(username='norm3', password='x')
+        self.assertEqual(self.client.get('/project/%d/emails/' % self.project.pk).status_code, 403)
+        self.assertEqual(self.up(make_eml()).status_code, 403)

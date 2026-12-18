@@ -14,8 +14,8 @@
     <tr><th>Person</th><th>Company</th><th>Role on this project</th><th>Phone / email</th><th>Also on</th><th></th></tr>
     {% for l in links %}
     <tr>
-      <td><div class="crm-person"><span class="crm-av">{{ l.person.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' l.person.pk %}">{{ l.person.name }}</a><small>{{ l.person.job_title }}</small></div></div></td>
-      <td>{% if l.person.organisation %}<a class="crm-l" href="{% url 'crm_company' l.person.organisation.pk %}">{{ l.person.organisation.name }}</a>{% endif %}</td>
+      <td><div class="crm-person"><span class="crm-av">{{ l.person.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' l.person.pk %}">{{ l.person.name }}</a>{% if l.person.pending %} <span class="crm-chip" style="background:var(--acc-bg);color:var(--acc);">to confirm</span>{% endif %}<small>{{ l.person.job_title }}</small></div></div></td>
+      <td>{% if l.person.organisation %}<a class="crm-l" href="{% url 'crm_company' l.person.organisation.pk %}">{{ l.person.organisation.name }}</a>{% elif l.person.pending_company %}{{ l.person.pending_company }}{% endif %}</td>
       <td>{% if l.role %}<span class="crm-role">{{ l.role.name }}</span>{% endif %}{% if l.note %}<small style="display:block;color:var(--mut);">{{ l.note }}</small>{% endif %}</td>
       <td>{{ l.person.phone }}{% if l.person.phone and l.person.email %}<br>{% endif %}<small style="color:var(--mut);">{{ l.person.email }}</small></td>
       <td>{% if l.other_projects %}<span class="crm-chip">{{ l.other_projects }} other project{{ l.other_projects|pluralize }}</span>{% endif %}</td>
