@@ -250,8 +250,8 @@ class FolderAndGroupTests(PhotoBase):
         r = self.client.get(f'/photo-library/?{g.key}={opt.pk}')
         self.assertEqual(len(r.context['results']), 1)
         # rename it, then delete it: choices and tags go with it
-        self.assertTrue(save(action='save_group', key=g.key, name='Depth', sort_order='9')['ok'])
-        g.refresh_from_db(); self.assertEqual((g.label, g.sort_order), ('Depth', 9))
+        self.assertTrue(save(action='save_group', key=g.key, name='Depth')['ok'])
+        g.refresh_from_db(); self.assertEqual(g.label, 'Depth')
         self.assertTrue(save(action='delete_group', key=g.key)['ok'])
         self.assertFalse(PhotoCategory.objects.filter(dimension=g.key).exists())
         self.assertEqual(list(self.p1.categories.all()), [tl])
@@ -266,6 +266,34 @@ class FolderAndGroupTests(PhotoBase):
         self.assertTrue(PhotoGroup.objects.filter(key='type').exists())
         self.assertEqual(self.client.get('/photo-library/categories/').status_code, 200)
         self.assertTrue(save(action='add', dimension='type', name='Mezzanine').json()['ok'])   # new main type
+
+    def test_reorder_choices_and_categories_with_arrows(self):
+        from projects.models import PhotoGroup
+        def post(**d):
+            return self.client.post('/photo-library/categories/save/', d).json()
+        # duplicate numbers are cleaned up by a move
+        rows = list(PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'name', 'pk'))
+        PhotoCategory.objects.filter(dimension='type').update(sort_order=3)
+        first, second = rows[0], rows[1]
+        names = [c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'name', 'pk')]
+        self.assertTrue(post(action='move', id=PhotoCategory.objects.get(dimension='type', name=names[1]).pk, direction='up')['ok'])
+        new = [c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'pk')]
+        self.assertEqual(new[:2], [names[1], names[0]])
+        self.assertEqual(sorted(c.sort_order for c in PhotoCategory.objects.filter(dimension='type')), list(range(1, len(new) + 1)))
+        # moving the first up / last down is harmless
+        self.assertTrue(post(action='move', id=PhotoCategory.objects.get(dimension='type', name=new[0]).pk, direction='up')['ok'])
+        self.assertEqual([c.name for c in PhotoCategory.objects.filter(dimension='type').order_by('sort_order', 'pk')], new)
+        # whole categories
+        PhotoGroup.objects.filter(is_type=False).update(sort_order=2)
+        gs = list(PhotoGroup.objects.filter(is_type=False).order_by('sort_order', 'pk'))
+        self.assertTrue(post(action='move_group', key=gs[1].key, direction='up')['ok'])
+        after = list(PhotoGroup.objects.filter(is_type=False).order_by('sort_order', 'pk'))
+        self.assertEqual([g.key for g in after[:2]], [gs[1].key, gs[0].key])
+        self.assertEqual([g.sort_order for g in after], list(range(1, len(after) + 1)))
+        tg = PhotoGroup.objects.get(is_type=True)
+        self.assertFalse(post(action='move_group', key=tg.key, direction='down')['ok'])
+        r = self.client.get('/photo-library/categories/')
+        self.assertContains(r, 'pc-arrows')
 
     def test_ordinary_user_cannot_manage_categories(self):
         User.objects.create_user('plain2', password='x')

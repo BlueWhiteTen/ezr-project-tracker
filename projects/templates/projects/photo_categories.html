@@ -4,8 +4,9 @@
 .pc-group{background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:var(--shadow);padding:1rem 1.2rem;margin-bottom:1.2rem;}
 .pc-head{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;margin-bottom:.5rem;}
 .pc-head .pc-gname{border:1px solid var(--bdr);border-radius:var(--rad);padding:.4rem .7rem;font-family:inherit;font-size:1rem;font-weight:700;width:240px;background:var(--surf);color:var(--txt);}
-.pc-order{font-size:.8rem;color:var(--mut);display:inline-flex;align-items:center;gap:.3rem;}
-.pc-order input{width:64px;border:1px solid var(--bdr);border-radius:var(--rad);padding:.3rem .4rem;background:var(--surf);color:var(--txt);}
+.pc-arrows{display:inline-flex;gap:.25rem;margin-left:auto;}
+.pc-arrows button{width:30px;height:30px;border:1px solid var(--bdr);border-radius:var(--rad);background:var(--surf);color:var(--txt);cursor:pointer;font-size:.8rem;line-height:1;}
+.pc-arrows button:disabled{opacity:.3;cursor:default;}
 .pc-main{font-size:.74rem;color:var(--mut);background:var(--surf2);padding:2px 9px;border-radius:99px;}
 .pc-group h2{font-size:1.05rem;margin:0 0 .7rem;}
 .pc-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.45rem 0;border-top:1px solid var(--bdr);}
@@ -25,9 +26,10 @@
 <div class="pc-group" data-dim="{{ g.key }}" data-key="{{ g.key }}">
   <div class="pc-head">
     <input type="text" class="pc-gname" value="{{ g.label }}" maxlength="60" aria-label="Category name">
-    {% if not g.is_type %}<label class="pc-order">Order <input type="number" class="pc-gorder" value="{{ g.group.sort_order }}" min="0" max="999"></label>{% else %}<span class="pc-main">main category</span>{% endif %}
+    {% if g.is_type %}<span class="pc-main">main category</span>{% endif %}
     <button type="button" class="btn btn-ghost btn-sm" onclick="saveGroup(this)">Save name</button>
-    {% if not g.is_type %}<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="deleteGroup(this)">Delete category</button>{% endif %}
+    {% if not g.is_type %}<button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="deleteGroup(this)">Delete category</button>
+    <span class="pc-arrows"><button type="button" class="pc-up" title="Move category up" onclick="moveGroup(this,'up')">▲</button><button type="button" class="pc-down" title="Move category down" onclick="moveGroup(this,'down')">▼</button></span>{% endif %}
   </div>
   {% for r in g.rows %}
   <div class="pc-row" data-id="{{ r.pk }}">
@@ -39,6 +41,7 @@
     {% else %}<div class="pc-types"></div>{% endif %}
     <button type="button" class="btn btn-ghost btn-sm" onclick="saveRow(this)">Save</button>
     <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="deleteRow(this)">Delete</button>
+    <span class="pc-arrows"><button type="button" class="pc-up" title="Move up" onclick="moveRow(this,'up')">▲</button><button type="button" class="pc-down" title="Move down" onclick="moveRow(this,'down')">▼</button></span>
   </div>
   {% endfor %}
   <div class="pc-row pc-add" data-new="1">
@@ -91,7 +94,6 @@ async function saveGroup(btn){
   const g = btn.closest('.pc-group');
   const fd = new FormData(); fd.append('action', 'save_group'); fd.append('key', g.dataset.key);
   fd.append('name', g.querySelector('.pc-gname').value);
-  const o = g.querySelector('.pc-gorder'); if(o) fd.append('sort_order', o.value);
   if(await post(fd)){ btn.textContent = 'Saved ✓'; setTimeout(() => location.reload(), 600); }
 }
 async function deleteGroup(btn){
@@ -106,6 +108,39 @@ async function addGroup(){
   const fd = new FormData(); fd.append('action', 'add_group'); fd.append('name', name);
   if(await post(fd)) location.reload();
 }
+function refreshArrows(){
+  document.querySelectorAll('.pc-group[data-key]').forEach(g => {
+    const rows = g.querySelectorAll('.pc-row[data-id]');
+    rows.forEach((r, i) => {
+      r.querySelector('.pc-up').disabled = i === 0;
+      r.querySelector('.pc-down').disabled = i === rows.length - 1;
+    });
+  });
+  const gs = Array.from(document.querySelectorAll('.pc-group[data-key]')).filter(g => g.querySelector('.pc-arrows button.pc-up') && g.querySelector('.pc-head .pc-arrows'));
+  gs.forEach((g, i) => {
+    g.querySelector('.pc-head .pc-up').disabled = i === 0;
+    g.querySelector('.pc-head .pc-down').disabled = i === gs.length - 1;
+  });
+}
+async function moveRow(btn, dir){
+  const row = btn.closest('.pc-row');
+  const other = dir === 'up' ? row.previousElementSibling : row.nextElementSibling;
+  if(!other || !other.dataset.id) return;
+  if(dir === 'up') row.parentNode.insertBefore(row, other); else row.parentNode.insertBefore(other, row);
+  refreshArrows();
+  const fd = new FormData(); fd.append('action', 'move'); fd.append('id', row.dataset.id); fd.append('direction', dir);
+  if(!(await post(fd))) location.reload();
+}
+async function moveGroup(btn, dir){
+  const g = btn.closest('.pc-group');
+  const other = dir === 'up' ? g.previousElementSibling : g.nextElementSibling;
+  if(!other || !other.dataset.key || !other.querySelector('.pc-head .pc-arrows')) return;
+  if(dir === 'up') g.parentNode.insertBefore(g, other); else g.parentNode.insertBefore(other, g);
+  refreshArrows();
+  const fd = new FormData(); fd.append('action', 'move_group'); fd.append('key', g.dataset.key); fd.append('direction', dir);
+  if(!(await post(fd))) location.reload();
+}
+refreshArrows();
 async function addRow(btn){
   const row = btn.closest('.pc-row');
   const fd = new FormData(); fd.append('action', 'add'); fd.append('dimension', row.closest('.pc-group').dataset.dim);

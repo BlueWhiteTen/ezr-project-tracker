@@ -295,6 +295,15 @@ def photo_categories_settings(request):
     return render(request, 'projects/photo_categories.html', {'groups': out, 'types': types})
 
 
+def _move_in_list(lst, pk, direction):
+    i = next((n for n, o in enumerate(lst) if o.pk == pk), None)
+    if i is None:
+        return
+    j = i - 1 if direction == 'up' else i + 1
+    if 0 <= j < len(lst):
+        lst[i], lst[j] = lst[j], lst[i]
+
+
 @login_required
 @require_POST
 def photo_categories_save(request):
@@ -313,6 +322,26 @@ def photo_categories_save(request):
         nxt = (PhotoGroup.objects.order_by('-sort_order').values_list('sort_order', flat=True).first() or 0) + 1
         PhotoGroup.objects.create(key=_unique_key(label), label=label, sort_order=nxt)
         return JsonResponse({'ok': True})
+    if action == 'move_group':
+        g = get_object_or_404(PhotoGroup, key=request.POST.get('key', ''))
+        if g.is_type:
+            return JsonResponse({'ok': False, 'error': 'The main category stays first'}, status=400)
+        lst = list(PhotoGroup.objects.filter(is_type=False).order_by('sort_order', 'pk'))
+        _move_in_list(lst, g.pk, request.POST.get('direction'))
+        for i, o in enumerate(lst, 1):
+            if o.sort_order != i:
+                o.sort_order = i
+                o.save(update_fields=['sort_order'])
+        return JsonResponse({'ok': True})
+    if action == 'move':
+        c = get_object_or_404(PhotoCategory, pk=request.POST.get('id'))
+        lst = list(PhotoCategory.objects.filter(dimension=c.dimension).order_by('sort_order', 'name', 'pk'))
+        _move_in_list(lst, c.pk, request.POST.get('direction'))
+        for i, o in enumerate(lst, 1):
+            if o.sort_order != i:
+                o.sort_order = i
+                o.save(update_fields=['sort_order'])
+        return JsonResponse({'ok': True})
     if action in ('save_group', 'delete_group'):
         g = get_object_or_404(PhotoGroup, key=request.POST.get('key', ''))
         if action == 'delete_group':
@@ -327,9 +356,6 @@ def photo_categories_save(request):
         if PhotoGroup.objects.filter(label__iexact=label).exclude(pk=g.pk).exists():
             return JsonResponse({'ok': False, 'error': 'That category already exists'}, status=400)
         g.label = label
-        order = request.POST.get('sort_order', '')
-        if order.isdigit() and not g.is_type:
-            g.sort_order = int(order)
         g.save()
         return JsonResponse({'ok': True})
 
