@@ -55,6 +55,10 @@
       <div class="form-group"><label class="form-label">Company Reg. Number</label><input class="form-input" name="company_reg_number" value="{{ customer.company_reg_number }}"></div>
       <div class="form-group"><label class="form-label">EORI Number</label><input class="form-input" name="eori_number" value="{{ customer.eori_number }}" placeholder="GB123456789000"></div>
       <div class="form-group"><label class="form-label">Sage Account Ref.</label><input class="form-input" name="account_number" value="{{ customer.account_number }}" placeholder="e.g. SKE001"></div>
+      {% if request.user.is_superuser %}
+      <div class="form-group"><label class="form-label">Currency</label><input class="form-input" name="currency" value="{{ customer.currency }}" placeholder="GBP, EUR, USD"></div>
+      <div class="form-group" style="grid-column:1/-1;"><label class="form-label">Also known as <span style="font-weight:400;color:var(--mut);">(other names people use for this customer, one per line)</span></label><textarea class="form-input" name="aliases" rows="2" placeholder="e.g. Skims UK Ltd">{{ customer.aliases }}</textarea></div>
+      {% endif %}
       <div class="form-group" style="display:flex;align-items:end;">
         <label style="display:flex;align-items:center;gap:.6rem;cursor:pointer;font-size:.88rem;">
           <input type="checkbox" name="is_active" {% if customer.is_active %}checked{% endif %}>
@@ -191,6 +195,33 @@
   </div>
 </div>
 
+{% if request.user.is_superuser %}
+<div class="form-card" style="margin-top:1.2rem;" id="branch-card">
+  <div class="section-title">Branches &amp; duplicates <span style="font-weight:400;font-size:.75rem;color:var(--mut);">(superusers only)</span></div>
+  {% if customer.parent %}
+    <p style="margin:.2rem 0 .6rem;font-size:.9rem;">This is a <b>branch</b> of <a href="{% url 'customer_detail' customer.parent.pk %}" style="color:var(--acc);font-weight:600;">{{ customer.parent.name }}</a>. It keeps its own name, address, VAT number, currency, payment terms and Sage account.
+      <button type="button" class="btn btn-ghost btn-sm" onclick="setParent('')">Make it a separate customer again</button></p>
+  {% elif branches %}
+    <p style="margin:.2rem 0 .4rem;font-size:.9rem;">Branches of this customer (their projects also show on this page):</p>
+    <table style="width:100%;font-size:.86rem;border-collapse:collapse;">
+      <tr style="text-align:left;color:var(--mut);font-size:.72rem;text-transform:uppercase;"><th>Branch</th><th>Country</th><th>Currency</th><th>Payment terms</th><th>Sage</th><th>Projects</th></tr>
+      {% for b in branches %}<tr style="border-top:1px solid var(--bdr);"><td style="padding:.35rem 0;"><a href="{% url 'customer_detail' b.pk %}" style="color:var(--acc);font-weight:600;">{{ b.name }}</a></td><td>{{ b.country }}</td><td>{{ b.currency }}</td><td>{{ b.recommended_payment_terms }}</td><td>{{ b.account_number }}</td><td>{{ b.n_projects }}</td></tr>{% endfor %}
+    </table>
+  {% else %}
+    <p style="margin:.2rem 0 .6rem;font-size:.85rem;color:var(--mut);">Not part of a group. Use the boxes below if this customer is a branch of, or a duplicate of, another one.</p>
+  {% endif %}
+  {% if not customer.parent and not branches %}
+  <div style="margin-top:.5rem;"><label class="form-label">Make this a branch of…</label>
+    <div style="position:relative;max-width:420px;"><input class="form-input" id="bp-q" placeholder="Search for the main customer" autocomplete="off" oninput="pickSearch('bp')"><div class="ac-list" id="bp-list" style="display:none;"></div></div>
+    <button type="button" class="btn btn-primary btn-sm" style="margin-top:.4rem;" onclick="setParent(pickId.bp)">Make branch</button></div>
+  {% endif %}
+  <div style="margin-top:1rem;border-top:1px solid var(--bdr);padding-top:.7rem;"><label class="form-label">Merge into another customer… <span style="font-weight:400;color:var(--mut);">(for true duplicates: moves everything across, keeps this name as an “also known as”, then removes this record)</span></label>
+    <div style="position:relative;max-width:420px;"><input class="form-input" id="mg-q" placeholder="Search for the customer to keep" autocomplete="off" oninput="pickSearch('mg')"><div class="ac-list" id="mg-list" style="display:none;"></div></div>
+    <button type="button" class="btn btn-ghost btn-sm" style="margin-top:.4rem;" onclick="mergeInto()">Merge…</button></div>
+</div>
+<style>#branch-card .ac-list{position:absolute;left:0;right:0;top:100%;z-index:50;background:var(--surf);border:1px solid var(--bdr2);border-radius:var(--rad);max-height:220px;overflow:auto;box-shadow:var(--shadow-md);}#branch-card .ac-item{padding:.4rem .7rem;cursor:pointer;font-size:.86rem;}#branch-card .ac-item:hover{background:var(--acc-bg);}</style>
+{% endif %}
+
 {% if crm_people is not None %}
 <div class="form-card" style="margin-top:1.2rem;">
   <div class="section-title">Other people on this customer's projects</div>
@@ -252,6 +283,35 @@
 <script>
 const CUST_PK = {{ customer.pk }};
 const CUST_CSRF = '{{ csrf_token }}';
+const pickId = {bp:'', mg:''};
+function pickSearch(k){
+  const q = document.getElementById(k + '-q').value.trim(), list = document.getElementById(k + '-list');
+  pickId[k] = '';
+  if (!q){ list.style.display = 'none'; return; }
+  fetch('/api/customers/?q=' + encodeURIComponent(q)).then(r => r.json()).then(items => {
+    items = items.filter(i => i.id !== {{ customer.pk }});
+    if (k === 'bp') items = items.filter(i => !i.branch_of);
+    list.innerHTML = items.slice(0, 12).map(i => '<div class="ac-item" data-id="' + i.id + '" data-name="' + String(i.name).replace(/"/g, '&quot;') + '">' + i.name.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])) + (i.branch_of ? ' <small style="color:var(--mut)">(branch of ' + i.branch_of + ')</small>' : '') + '</div>').join('');
+    list.style.display = items.length ? 'block' : 'none';
+    list.querySelectorAll('.ac-item').forEach(el => el.onmousedown = () => { pickId[k] = el.dataset.id; document.getElementById(k + '-q').value = el.dataset.name; list.style.display = 'none'; });
+  });
+}
+function postForm(url, data){ return fetch(url, {method:'POST', headers:{'X-CSRFToken':CUST_CSRF,'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(data)}).then(r => r.json()); }
+function setParent(id){
+  if (id === '' && !confirm('Make this a separate customer again?')) return;
+  if (id !== '' && !id){ alert('Pick the main customer from the list first.'); return; }
+  postForm('/customers/{{ customer.pk }}/set-parent/', {parent: id}).then(d => { if (d.ok) location.reload(); else alert(d.error || 'That did not work'); });
+}
+function mergeInto(){
+  if (!pickId.mg){ alert('Pick the customer to keep from the list first.'); return; }
+  postForm('/customers/{{ customer.pk }}/merge/', {target: pickId.mg}).then(d => {
+    if (!d.ok){ alert(d.error || 'That did not work'); return; }
+    const parts = Object.entries(d.summary).map(([k, v]) => v + ' ' + k);
+    if (!confirm('Merge "' + d.source + '" into "' + d.target + '"?\n\nMoving across: ' + (parts.join(', ') || 'nothing else') + '.\n"' + d.source + '" is kept as an also-known-as name, then this record is removed. This cannot be undone.')) return;
+    postForm('/customers/{{ customer.pk }}/merge/', {target: pickId.mg, confirm: '1'}).then(r => { if (r.ok) location.href = r.url; else alert(r.error || 'That did not work'); });
+  });
+}
+
 
 function addContactRow(){
   const list = document.getElementById('contacts-list');

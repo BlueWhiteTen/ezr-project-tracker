@@ -108,6 +108,8 @@ def project_people_add(request, pk):
                                           phone=_clean(request, 'phone', 40), email=_clean(request, 'email', 254))
     if not person:
         return JsonResponse({'ok': False, 'error': 'Could not find that person'}, status=400)
+    if 'role' not in request.POST and person.usual_role_id:      # no role sent at all: use their usual role
+        role = person.usual_role
     link, created = ProjectPerson.objects.get_or_create(project=project, person=person, role=role,
                                                         defaults={'note': _clean(request, 'note', 300), 'added_by': request.user})
     if not created:

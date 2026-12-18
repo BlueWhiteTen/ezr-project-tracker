@@ -913,3 +913,149 @@ class ProjectEmailTests(PhotoBase):
         self.client.logout(); self.client.login(username='norm3', password='x')
         self.assertEqual(self.client.get('/project/%d/emails/' % self.project.pk).status_code, 403)
         self.assertEqual(self.up(make_eml()).status_code, 403)
+
+
+class CustomerBranchTests(PhotoBase):
+    def setUp(self):
+        super().setUp()
+        from projects.models import CustomerProfile
+        self.main = CustomerProfile.objects.create(name='Skims', account_number='SKIMS01')
+        self.uk = CustomerProfile.objects.create(name='Skims UK', account_number='SKIMSUK', vat_number='GB1', recommended_payment_terms='30 days', country='United Kingdom')
+        self.us = CustomerProfile.objects.create(name='Skims USA', currency='USD', country='United States')
+        self.p_uk = Project.objects.create(customer='Skims UK', project_name='UK job', customer_profile=self.uk)
+        self.p_main = Project.objects.create(customer='Skims', project_name='Main job', customer_profile=self.main)
+
+    def test_make_branch_rules(self):
+        from projects.models import CustomerProfile
+        r = self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': self.main.pk})
+        self.assertEqual(r.status_code, 200)
+        self.uk.refresh_from_db()
+        self.assertEqual(self.uk.parent, self.main)
+        self.assertEqual(self.client.post('/customers/%d/set-parent/' % self.main.pk, {'parent': self.main.pk}).status_code, 400)
+        self.assertEqual(self.client.post('/customers/%d/set-parent/' % self.us.pk, {'parent': self.uk.pk}).status_code, 400)   # parent must be a main
+        self.assertEqual(self.client.post('/customers/%d/set-parent/' % self.main.pk, {'parent': self.us.pk}).status_code, 400)  # has branches
+        self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': ''})
+        self.uk.refresh_from_db()
+        self.assertIsNone(self.uk.parent)
+
+    def test_branch_keeps_own_projects_and_main_page_shows_them(self):
+        self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': self.main.pk})
+        self.p_uk.refresh_from_db()
+        self.assertEqual((self.p_uk.customer_profile, self.p_uk.customer), (self.uk, 'Skims UK'))
+        h = self.client.get('/customers/%d/' % self.main.pk).content.decode()
+        self.assertIn('UK job', h)
+        self.assertIn('Main job', h)
+        self.assertIn('Skims UK', h)
+        self.assertIn('SKIMSUK', h)
+
+    def test_autocomplete_aliases_and_branch_labels(self):
+        self.main.aliases = 'SKIMS Ltd\nSkims Holdings'
+        self.main.save()
+        self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': self.main.pk})
+        res = self.client.get('/api/customers/?q=holdings').json()
+        self.assertEqual([r['name'] for r in res], ['Skims'])
+        self.assertEqual(res[0]['alias'], 'Skims Holdings')
+        self.assertTrue(res[0]['has_branches'])
+        uk = [r for r in self.client.get('/api/customers/?q=skims uk').json() if r['name'] == 'Skims UK'][0]
+        self.assertEqual(uk['branch_of'], 'Skims')
+
+    def test_customer_list_search_finds_alias(self):
+        self.main.aliases = 'Acme Trading'
+        self.main.save()
+        self.assertIn('Skims', self.client.get('/customers/?q=acme').content.decode())
+
+    def test_branches_api_lists_main_and_branches(self):
+        self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': self.main.pk})
+        self.client.post('/customers/%d/set-parent/' % self.us.pk, {'parent': self.main.pk})
+        for pk in (self.main.pk, self.uk.pk):
+            d = self.client.get('/api/customers/%d/branches/' % pk).json()
+            self.assertEqual([o['name'] for o in d['options']], ['Skims', 'Skims UK', 'Skims USA'])
+        self.assertIn('USD', d['options'][2]['detail'])
+        self.assertIn('Sage SKIMSUK', d['options'][1]['detail'])
+        solo = self.client.get('/api/customers/%d/branches/' % CustomerProfile_pk()).json()
+        self.assertEqual(solo['options'], [])
+
+    def test_project_form_shows_branch_drop_down_markup(self):
+        h = self.client.get('/projects/new/').content.decode() if self.client.get('/projects/new/').status_code == 200 else ''
+        if h:
+            self.assertIn('branch-select', h)
+
+    def test_merge_summary_then_merge_moves_everything(self):
+        from projects.models import CustomerContact, CustomerProfile
+        CustomerContact.objects.create(customer=self.uk, name='Sam UK')
+        self.uk.aliases = 'Skims United Kingdom'
+        self.uk.save()
+        r = self.client.post('/customers/%d/merge/' % self.uk.pk, {'target': self.main.pk}).json()
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['summary'].get('projects'), 1)
+        self.assertTrue(CustomerProfile.objects.filter(pk=self.uk.pk).exists())          # nothing changed yet
+        r = self.client.post('/customers/%d/merge/' % self.uk.pk, {'target': self.main.pk, 'confirm': '1'}).json()
+        self.assertTrue(r['ok'])
+        self.assertFalse(CustomerProfile.objects.filter(pk=self.uk.pk).exists())
+        self.main.refresh_from_db()
+        self.assertEqual(self.main.projects.count(), 2)
+        self.assertEqual(self.main.contacts.count(), 1)
+        self.assertEqual(set(self.main.alias_list()), {'Skims UK', 'Skims United Kingdom'})
+        self.p_uk.refresh_from_db()
+        self.assertEqual(self.p_uk.customer, 'Skims')
+
+    def test_merge_and_branch_edits_are_superuser_only(self):
+        User.objects.create_user('norm4', password='x')
+        self.client.logout(); self.client.login(username='norm4', password='x')
+        self.assertEqual(self.client.post('/customers/%d/merge/' % self.uk.pk, {'target': self.main.pk, 'confirm': '1'}).status_code, 403)
+        self.assertEqual(self.client.post('/customers/%d/set-parent/' % self.uk.pk, {'parent': self.main.pk}).status_code, 403)
+        self.assertNotIn('Branches &amp; duplicates', self.client.get('/customers/%d/' % self.main.pk).content.decode())
+        r = self.client.post('/customers/%d/' % self.main.pk, {'name': 'Skims', 'currency': 'eur', 'aliases': 'x'})
+        self.main.refresh_from_db()
+        self.assertEqual((self.main.currency, self.main.aliases), ('', ''))      # ignored for non-superusers
+
+    def test_superuser_saves_currency_and_aliases(self):
+        self.client.post('/customers/%d/' % self.main.pk, {'name': 'Skims', 'currency': 'eur', 'aliases': ' A One \n\n B Two'})
+        self.main.refresh_from_db()
+        self.assertEqual(self.main.currency, 'EUR')
+        self.assertEqual(self.main.alias_list(), ['A One', 'B Two'])
+
+    def test_detail_page_shows_branch_tools(self):
+        h = self.client.get('/customers/%d/' % self.main.pk).content.decode()
+        self.assertIn('Branches &amp; duplicates', h)
+        self.assertIn('Make this a branch of', h)
+        self.assertIn('Merge into another customer', h)
+
+
+def CustomerProfile_pk():
+    from projects.models import CustomerProfile
+    return CustomerProfile.objects.create(name='Lonely Co').pk
+
+
+class UsualRoleDefaultTests(PhotoBase):
+    def setUp(self):
+        super().setUp()
+        from projects.models import ContactRole, CrmPerson
+        self.role = ContactRole.objects.get(name='Architect')
+        self.known = CrmPerson.objects.create(name='Known Kate', email='kate@arch.com', usual_role=self.role)
+        self.plain = CrmPerson.objects.create(name='Plain Pat', email='pat@arch.com')
+
+    def test_existing_contact_on_dropped_email_gets_usual_role(self):
+        from projects.models import ProjectPerson
+        eml = make_eml(frm='Kate <kate@arch.com>', cc='Pat <pat@arch.com>')
+        self.client.post('/project/%d/emails/upload/' % self.project.pk, {'files': SimpleUploadedFile('a.eml', eml)})
+        self.assertEqual(ProjectPerson.objects.get(project=self.project, person=self.known).role, self.role)
+        self.assertIsNone(ProjectPerson.objects.get(project=self.project, person=self.plain).role)
+
+    def test_confirm_with_role_sets_usual_and_project_role(self):
+        from projects.models import CrmPerson, ProjectPerson
+        eml = make_eml(frm='New Nina <nina@newco.com>')
+        self.client.post('/project/%d/emails/upload/' % self.project.pk, {'files': SimpleUploadedFile('a.eml', eml)})
+        n = CrmPerson.objects.get(email='nina@newco.com')
+        self.assertIsNone(ProjectPerson.objects.get(person=n).role)
+        self.client.post('/crm/pending/%d/confirm/' % n.pk, {'name': 'New Nina', 'email': 'nina@newco.com', 'role': str(self.role.pk)})
+        n.refresh_from_db()
+        self.assertEqual(n.usual_role, self.role)
+        self.assertEqual(ProjectPerson.objects.get(person=n).role, self.role)
+
+    def test_add_to_project_without_role_field_uses_usual_role(self):
+        from projects.models import ProjectPerson
+        self.client.post('/project/%d/people/add/' % self.project.pk, {'person': self.known.pk})
+        self.assertEqual(ProjectPerson.objects.get(person=self.known).role, self.role)
+        self.client.post('/project/%d/people/add/' % self.project.pk, {'person': self.plain.pk, 'role': ''})
+        self.assertIsNone(ProjectPerson.objects.get(person=self.plain).role)

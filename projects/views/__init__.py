@@ -37,6 +37,7 @@ from .customers import (
     customer_note_add, customer_note_delete,
     customer_delivery_address_add, customer_delivery_address_update, customer_delivery_address_delete,
     customer_detail, customer_create, customer_delete,
+    customer_branches, customer_set_parent, customer_merge,
 )
 from .suppliers import (
     supplier_list, supplier_import, supplier_address_import, supplier_detail,

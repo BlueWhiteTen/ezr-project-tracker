@@ -606,6 +606,10 @@ class CustomerProfile(models.Model):
     important_notes  = models.TextField(blank=True)
     recommended_markup = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, help_text='Recommended markup % — shown as a reference when costing a job for this customer')
     recommended_payment_terms = models.CharField(max_length=100, blank=True, help_text='e.g. 30 days, Pro forma, 50% deposit')
+    currency         = models.CharField(max_length=10, blank=True, help_text='e.g. GBP, EUR, USD')
+    aliases          = models.TextField(blank=True, help_text='Other names this customer is known by, one per line')
+    parent           = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='branches',
+                                         help_text='Set when this record is a branch (own name, address and Sage account) of a main customer')
     created_at       = models.DateTimeField(auto_now_add=True)
     updated_at       = models.DateTimeField(auto_now=True)
 
@@ -614,6 +618,9 @@ class CustomerProfile(models.Model):
 
     def __str__(self):
         return self.name
+
+    def alias_list(self):
+        return [a.strip() for a in (self.aliases or '').splitlines() if a.strip()]
 
 
 class CustomerContact(models.Model):

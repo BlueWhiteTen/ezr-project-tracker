@@ -30,12 +30,99 @@ def customer_autocomplete(request):
     if len(q) < 1:
         return JsonResponse([], safe=False)
     from django.db.models import Case, When, Value, IntegerField
-    results = CustomerProfile.objects.filter(name__icontains=q, is_active=True).annotate(
-        _rank=Case(When(name__istartswith=q, then=Value(0)), default=Value(1), output_field=IntegerField())
-    ).order_by('_rank', 'name').values('id', 'name')[:40]
-    return JsonResponse(list(results), safe=False)
+    rows = (CustomerProfile.objects.filter(Q(name__icontains=q) | Q(aliases__icontains=q), is_active=True)
+            .select_related('parent').annotate(
+                _rank=Case(When(name__istartswith=q, then=Value(0)), When(name__icontains=q, then=Value(1)),
+                           default=Value(2), output_field=IntegerField()))
+            .order_by('_rank', 'name')[:40])
+    out = []
+    for c in rows:
+        item = {'id': c.id, 'name': c.name, 'branch_of': c.parent.name if c.parent_id else '',
+                'has_branches': c.branches.exists()}
+        if q.lower() not in c.name.lower():
+            hit = next((a for a in c.alias_list() if q.lower() in a.lower()), '')
+            item['alias'] = hit
+        out.append(item)
+    return JsonResponse(out, safe=False)
 
 
+def _branch_detail(c):
+    bits = [x for x in (c.country if c.country and c.country != 'United Kingdom' else '', c.currency,
+                        c.recommended_payment_terms, ('Sage ' + c.account_number) if c.account_number else '') if x]
+    return ', '.join(bits)
+
+
+@login_required
+def customer_branches(request, pk):
+    """The main customer and its branches for the project form's branch drop-down."""
+    c = get_object_or_404(CustomerProfile, pk=pk)
+    main = c.parent if c.parent_id else c
+    branches = list(main.branches.filter(is_active=True).order_by('name'))
+    if not branches:
+        return JsonResponse({'main': None, 'options': []})
+    opts = [{'id': main.pk, 'name': main.name, 'detail': 'main customer' + (' — ' + _branch_detail(main) if _branch_detail(main) else '')}]
+    opts += [{'id': b.pk, 'name': b.name, 'detail': _branch_detail(b)} for b in branches]
+    return JsonResponse({'main': {'id': main.pk, 'name': main.name}, 'options': opts})
+
+
+@login_required
+@require_POST
+def customer_set_parent(request, pk):
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Superusers only'}, status=403)
+    c = get_object_or_404(CustomerProfile, pk=pk)
+    pid = request.POST.get('parent') or ''
+    if not pid:
+        c.parent = None
+        c.save(update_fields=['parent'])
+        return JsonResponse({'ok': True})
+    parent = CustomerProfile.objects.filter(pk=pid).first() if pid.isdigit() else None
+    if not parent or parent.pk == c.pk:
+        return JsonResponse({'ok': False, 'error': 'Pick a different customer'}, status=400)
+    if parent.parent_id:
+        return JsonResponse({'ok': False, 'error': f'{parent.name} is itself a branch of {parent.parent.name}. Pick the main customer.'}, status=400)
+    if c.branches.exists():
+        return JsonResponse({'ok': False, 'error': f'{c.name} already has branches of its own. Move those first.'}, status=400)
+    c.parent = parent
+    c.save(update_fields=['parent'])
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def customer_merge(request, pk):
+    """Merge this customer into another (true duplicates). Step 1 (confirm absent) only reports what would move."""
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Superusers only'}, status=403)
+    src = get_object_or_404(CustomerProfile, pk=pk)
+    tid = request.POST.get('target') or ''
+    tgt = CustomerProfile.objects.filter(pk=tid).first() if tid.isdigit() else None
+    if not tgt or tgt.pk == src.pk:
+        return JsonResponse({'ok': False, 'error': 'Pick a different customer to merge into'}, status=400)
+    rels = [r for r in CustomerProfile._meta.related_objects if r.related_model is not CustomerProfile or r.field.name != 'parent']
+    counts = {}
+    for r in rels:
+        n = r.related_model.objects.filter(**{r.field.name: src}).count()
+        if n:
+            counts[str(r.related_model._meta.verbose_name_plural)] = n
+    n_branches = src.branches.count()
+    if n_branches:
+        counts['branches'] = n_branches
+    if request.POST.get('confirm') != '1':
+        return JsonResponse({'ok': True, 'summary': counts, 'source': src.name, 'target': tgt.name})
+    from django.db import transaction
+    with transaction.atomic():
+        for r in rels:
+            r.related_model.objects.filter(**{r.field.name: src}).update(**{r.field.name: tgt})
+        src.branches.update(parent=tgt if tgt.parent_id is None else tgt.parent)
+        Project.objects.filter(customer_profile=tgt).update(customer=tgt.name)
+        names = {a.lower() for a in tgt.alias_list()} | {tgt.name.lower()}
+        extra = [n for n in [src.name] + src.alias_list() if n.lower() not in names]
+        if extra:
+            tgt.aliases = '\n'.join(tgt.alias_list() + extra)
+            tgt.save(update_fields=['aliases'])
+        src.delete()
+    return JsonResponse({'ok': True, 'url': f'/customers/{tgt.pk}/'})
 
 
 @login_required
@@ -251,7 +338,7 @@ def customer_list(request):
     show_inactive = request.GET.get('show_inactive', '') == '1'
     letter = request.GET.get('letter', '').strip().upper()[:1]
 
-    base = CustomerProfile.objects.all()
+    base = CustomerProfile.objects.select_related('parent').all()
     if not show_inactive:
         base = base.filter(is_active=True)
 
@@ -260,7 +347,7 @@ def customer_list(request):
         # of which letter/number they start with.
         letter = ''
         customers = base.filter(
-            Q(name__icontains=q) | Q(contact_name__icontains=q) |
+            Q(name__icontains=q) | Q(aliases__icontains=q) | Q(contact_name__icontains=q) |
             Q(email__icontains=q) | Q(phone__icontains=q)
         ).order_by('name')
     else:
@@ -354,6 +441,9 @@ def customer_detail(request, pk):
         else:
             customer.recommended_markup = None
         customer.recommended_payment_terms = request.POST.get('recommended_payment_terms', '').strip()
+        if request.user.is_superuser:
+            customer.currency = request.POST.get('currency', '').strip().upper()[:10]
+            customer.aliases = '\n'.join(a.strip() for a in request.POST.get('aliases', '').splitlines() if a.strip())
         customer.save()
         # Cascade name change to all projects that reference the old name
         if customer.name and customer.name != old_name:
@@ -371,9 +461,10 @@ def customer_detail(request, pk):
         else:
             messages.success(request, 'Customer updated.')
         return redirect('customer_detail', pk=pk)
-    linked_projects = customer.projects.all()
+    from ..models import CustomerProfile as _CP
+    linked_projects = customer.projects.all() | Project.objects.filter(customer_profile__parent=customer)
     text_matched = Project.objects.filter(customer__iexact=customer.name).exclude(pk__in=linked_projects.values('pk'))
-    projects = (linked_projects | text_matched).order_by('-created_at')
+    projects = (linked_projects | text_matched).distinct().order_by('-created_at')
     pos = PurchaseOrder.objects.filter(project__in=projects).select_related('supplier', 'project').order_by('-created_at')
     contacts = customer.contacts.all()
     delivery_addresses = customer.delivery_addresses.select_related('source_project').all()
@@ -412,6 +503,7 @@ def customer_detail(request, pk):
         'customer': customer, 'projects': projects, 'pos': pos, 'countries': COUNTRIES,
         'contacts': contacts, 'relationship_notes': relationship_notes, 'timeline': timeline,
         'delivery_addresses': delivery_addresses,
+        'branches': list(customer.branches.annotate(n_projects=Count('projects')).order_by('name')),
     })
 
 

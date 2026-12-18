@@ -186,6 +186,7 @@
         <div class="form-group">
           <label class="form-label">Customer</label>
           <div class="ac-wrap">{{ form.customer }}<input type="hidden" name="customer_profile_id" id="customer_profile_id" value="{{ project.customer_profile_id|default:'' }}"><div class="ac-list" id="ac-list"></div></div>
+          <div id="branch-pick" style="display:none;margin-top:.5rem;"><label style="font-size:.78rem;color:var(--mut);">Branch / name to use (optional)</label><select class="form-input" id="branch-select" onchange="branchChosen(this)" style="margin-top:.2rem;"></select></div>
           <div style="font-size:.72rem;color:var(--mut2);margin-top:.3rem;" id="cust-link-note">{% if project.customer_profile %}✓ Linked to this customer's record{% else %}Pick a suggestion to link this to a real customer record{% endif %}</div>
         </div>
         <div class="form-group"><label class="form-label">Location</label>{{ form.location }}</div>
@@ -536,7 +537,8 @@ custInput.addEventListener('input',async function(){
     const n=it.name;
     const idx=n.toLowerCase().indexOf(q.toLowerCase());
     const hi=idx>=0 ? (n.slice(0,idx)+'<mark>'+n.slice(idx,idx+q.length)+'</mark>'+n.slice(idx+q.length)) : n;
-    return`<div class="ac-item" data-id="${it.id}" data-name="${n.replace(/"/g,'&quot;')}" onmousedown="acSel(this)">${hi}</div>`;
+    const extra=(it.branch_of?` <small style="color:var(--mut)">(branch of ${it.branch_of})</small>`:'')+(it.alias?` <small style="color:var(--mut)">(also known as ${it.alias})</small>`:'')+(it.has_branches?` <small style="color:var(--mut)">▸ has branches</small>`:'');
+    return`<div class="ac-item" data-id="${it.id}" data-name="${n.replace(/"/g,'&quot;')}" onmousedown="acSel(this)">${hi}${extra}</div>`;
   }).join('');
   acList.style.display='block';
 });
@@ -554,7 +556,24 @@ function acSel(el){
   custProfileId.value=el.dataset.id;
   if(custLinkNote){custLinkNote.textContent='✓ Linked to this customer\'s record'; custLinkNote.style.color='var(--grn)';}
   acList.style.display='none';
+  loadBranches(el.dataset.id);
 }
+const branchBox=document.getElementById('branch-pick'), branchSel=document.getElementById('branch-select');
+function loadBranches(id){
+  branchBox.style.display='none';
+  if(!id) return;
+  fetch('/api/customers/'+id+'/branches/').then(r=>r.json()).then(d=>{
+    if(!d.options||!d.options.length) return;
+    branchSel.innerHTML=d.options.map(o=>`<option value="${o.id}" data-name="${String(o.name).replace(/"/g,'&quot;')}"${String(o.id)===String(id)?' selected':''}>${o.name}${o.detail?' — '+o.detail:''}</option>`).join('');
+    branchBox.style.display='block';
+  });
+}
+function branchChosen(sel){
+  const o=sel.options[sel.selectedIndex];
+  custInput.value=o.dataset.name; custProfileId.value=o.value;
+}
+if(custProfileId.value) loadBranches(custProfileId.value);
+custInput.addEventListener('input',()=>{ branchBox.style.display='none'; });
 
 {% if project %}
 function openAddress(){

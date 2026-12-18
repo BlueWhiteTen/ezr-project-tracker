@@ -225,8 +225,9 @@ def suggest_from_email(filename, data, project=None, info=None):
     seen, added, existing, skipped = set(), [], [], 0
 
     def on_project(person):
-        if project is not None:
-            ProjectPerson.objects.get_or_create(project=project, person=person, role=None)
+        # existing contacts come in with their usual role; anyone already on this project is left as they are
+        if project is not None and not ProjectPerson.objects.filter(project=project, person=person).exists():
+            ProjectPerson.objects.create(project=project, person=person, role=person.usual_role)
     for display, addr in pairs:
         addr = (addr or '').strip().lower()
         if '@' not in addr or addr in seen:
@@ -305,6 +306,13 @@ def crm_pending_confirm(request, pk):
     p.pending, p.pending_company, p.pending_guess = False, '', False
     note, p.source_note = p.source_note, ''
     p.save()
+    if p.usual_role:                     # the role chosen here is also their role on the projects they came in on
+        for link in p.project_links.filter(role__isnull=True):
+            if p.project_links.filter(project=link.project, role=p.usual_role).exists():
+                link.delete()
+            else:
+                link.role = p.usual_role
+                link.save(update_fields=['role'])
     if note:
         CrmNote.objects.create(person=p, kind='email', text=note, created_by=request.user)
     return JsonResponse({'ok': True})
