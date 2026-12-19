@@ -1,0 +1,73 @@
+{% extends 'projects/base.html' %}
+{% load project_extras %}
+{% block title %}Tidy up — Project Tracker{% endblock %}
+{% block content %}
+{% include "projects/_crm_style.html" %}
+<style>
+.td-pair{border:1px solid var(--bdr);border-radius:var(--rad);background:var(--surf);padding:.8rem 1rem;margin:.6rem 0;}
+.td-cols{display:grid;grid-template-columns:1fr 1fr;gap:1rem;}
+@media(max-width:800px){.td-cols{grid-template-columns:1fr}}
+.td-side{border:1px solid var(--bdr);border-radius:var(--rad);padding:.55rem .75rem;font-size:.84rem;}
+.td-side b{font-size:.95rem;}.td-side small{display:block;color:var(--mut);}
+.td-acts{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.6rem;}
+</style>
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">🧹 Tidy up</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1rem;">Customers and contacts that look like the same one. These are only suggestions: nothing changes until you click. “Not a duplicate” hides a pair for good. Superusers only.</p>
+
+<div class="crm-card"><h2>Customers ({{ customer_pairs|length }})</h2>
+{% for p in customer_pairs %}
+<div class="td-pair" data-kind="customer" data-a="{{ p.a.pk }}" data-b="{{ p.b.pk }}">
+  <div style="margin-bottom:.4rem;">{% for w in p.why %}<span class="crm-chip" style="background:var(--acc-bg);color:var(--acc);">{{ w }}</span> {% endfor %}</div>
+  <div class="td-cols">
+    {% for c in p.a|stack:p.b %}<div class="td-side"><b><a class="crm-l" href="{% url 'customer_detail' c.pk %}">{{ c.name }}</a></b>{% if c.parent %}<small>branch of {{ c.parent.name }}</small>{% endif %}<small>{{ c.n_projects }} project{{ c.n_projects|pluralize }} · {{ c.n_contacts }} contact{{ c.n_contacts|pluralize }}</small><small>{% if c.account_number %}Sage {{ c.account_number }}{% endif %}{% if c.vat_number %} · VAT {{ c.vat_number }}{% endif %}</small><small>{{ c.email }}{% if c.country and c.country != 'United Kingdom' %} · {{ c.country }}{% endif %}</small></div>{% endfor %}
+  </div>
+  <div class="td-acts">
+    <button type="button" class="btn btn-primary btn-sm" onclick="mergePair('customer', {{ p.b.pk }}, {{ p.a.pk }}, this)">Merge, keep “{{ p.a.name|truncatechars:24 }}”</button>
+    <button type="button" class="btn btn-primary btn-sm" onclick="mergePair('customer', {{ p.a.pk }}, {{ p.b.pk }}, this)">Merge, keep “{{ p.b.name|truncatechars:24 }}”</button>
+    {% if p.can_b_under_a %}<button type="button" class="btn btn-ghost btn-sm" onclick="makeBranch({{ p.b.pk }}, {{ p.a.pk }})">Make “{{ p.b.name|truncatechars:22 }}” a branch of “{{ p.a.name|truncatechars:22 }}”</button>{% endif %}
+    {% if p.can_a_under_b %}<button type="button" class="btn btn-ghost btn-sm" onclick="makeBranch({{ p.a.pk }}, {{ p.b.pk }})">Make “{{ p.a.name|truncatechars:22 }}” a branch of “{{ p.b.name|truncatechars:22 }}”</button>{% endif %}
+    <button type="button" class="btn btn-ghost btn-sm" onclick="notDup(this)">Not a duplicate</button>
+  </div>
+</div>
+{% empty %}<p style="color:var(--mut);">No likely duplicate customers. 🎉</p>{% endfor %}
+</div>
+
+<div class="crm-card"><h2>Contacts ({{ people_pairs|length }})</h2>
+{% for p in people_pairs %}
+<div class="td-pair" data-kind="person" data-a="{{ p.a.pk }}" data-b="{{ p.b.pk }}">
+  <div style="margin-bottom:.4rem;">{% for w in p.why %}<span class="crm-chip" style="background:var(--acc-bg);color:var(--acc);">{{ w }}</span> {% endfor %}</div>
+  <div class="td-cols">
+    {% for c in p.a|stack:p.b %}<div class="td-side"><b><a class="crm-l" href="{% url 'crm_person' c.pk %}">{{ c.name }}</a></b><small>{{ c.organisation.name|default:"No company" }}{% if c.usual_role %} · {{ c.usual_role.name }}{% endif %}</small><small>{{ c.email }}{% if c.phone %} · {{ c.phone }}{% endif %}</small><small>{{ c.n_projects }} project{{ c.n_projects|pluralize }}</small></div>{% endfor %}
+  </div>
+  <div class="td-acts">
+    <button type="button" class="btn btn-primary btn-sm" onclick="mergePair('person', {{ p.b.pk }}, {{ p.a.pk }}, this)">Merge, keep the left one</button>
+    <button type="button" class="btn btn-primary btn-sm" onclick="mergePair('person', {{ p.a.pk }}, {{ p.b.pk }}, this)">Merge, keep the right one</button>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="notDup(this)">Not a duplicate</button>
+  </div>
+</div>
+{% empty %}<p style="color:var(--mut);">No likely duplicate contacts. 🎉</p>{% endfor %}
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+function post(url, data){ return fetch(url, {method:'POST', headers:{'X-CSRFToken':CSRF,'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(data)}).then(r => r.json()); }
+function mergePair(kind, srcId, tgtId, btn){
+  const url = (kind === 'customer' ? '/customers/' : '/crm/person/') + srcId + '/merge/';
+  post(url, {target: tgtId}).then(d => {
+    if (!d.ok){ alert(d.error || 'That did not work'); return; }
+    const parts = Object.entries(d.summary).map(([k, v]) => v + ' ' + k);
+    if (!confirm('Merge "' + d.source + '" into "' + d.target + '"?\n\nMoving across: ' + (parts.join(', ') || 'nothing else') + '.\n"' + d.source + '" is then removed. This cannot be undone.')) return;
+    post(url, {target: tgtId, confirm: '1'}).then(r => { if (r.ok) location.reload(); else alert(r.error || 'That did not work'); });
+  });
+}
+function makeBranch(id, parentId){
+  if (!confirm('Make this customer a branch? Its projects stay on it and it keeps its own name, address and Sage account.')) return;
+  post('/customers/' + id + '/set-parent/', {parent: parentId}).then(d => { if (d.ok) location.reload(); else alert(d.error || 'That did not work'); });
+}
+function notDup(btn){
+  const box = btn.closest('.td-pair');
+  post('/tidy/dismiss/', {kind: box.dataset.kind, a: box.dataset.a, b: box.dataset.b}).then(d => { if (d.ok) box.remove(); else alert(d.error || 'That did not work'); });
+}
+</script>
+{% endblock %}

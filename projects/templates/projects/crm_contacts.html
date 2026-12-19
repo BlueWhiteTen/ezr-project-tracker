@@ -51,7 +51,7 @@
     {% for p in people %}
     <tr data-id="{{ p.pk }}" data-email="{{ p.email }}"><td><input type="checkbox" class="ex-tick" onclick="updCount()"></td><td><div class="crm-person"><span class="crm-av">{{ p.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' p.pk %}">{{ p.name }}</a><small>{{ p.job_title }}</small></div></div></td>
       <td>{% if p.organisation %}<a class="crm-l" href="{% url 'crm_company' p.organisation.pk %}">{{ p.organisation.name }}</a>{% endif %}</td>
-      <td>{% if p.usual_role %}<span class="crm-role" style="background:var(--acc-bg);color:var(--acc);">{{ p.usual_role.name }}</span>{% endif %}{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role">{{ r }}</span>{% endif %}{% endfor %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
+      <td><select class="crm-in role-sel" data-pid="{{ p.pk }}" onchange="saveRole(this)" style="padding:.25rem .4rem;font-size:.82rem;max-width:170px;" title="Usual (default) role"><option value="">(no usual role)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if p.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><span class="role-ok" style="color:var(--grn);font-size:.8rem;margin-left:.25rem;"></span>{% if p.role_names %}<div style="margin-top:.2rem;">{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role" title="Role on an earlier project">{{ r }}</span>{% endif %}{% endfor %}</div>{% endif %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
     {% empty %}<tr><td colspan="6" style="color:var(--mut);">Nobody yet. Use + Add person above, or a project's 👥 People tab.</td></tr>{% endfor %}
   </table>
 {% endif %}
@@ -119,6 +119,14 @@ function saveNew(force){
 // Export / copy emails: ticked rows if any are ticked, otherwise the whole list shown
 function ticked(){ return Array.from(document.querySelectorAll('tr[data-id] .ex-tick:checked')).map(c => c.closest('tr')); }
 function chosenRows(){ const t = ticked(); return t.length ? t : Array.from(document.querySelectorAll('tr[data-id]')); }
+function saveRole(sel){
+  const ok = sel.parentNode.querySelector('.role-ok'), fd = new FormData();
+  fd.append('action', 'usual_role'); fd.append('role', sel.value);
+  fetch('/crm/person/' + sel.dataset.pid + '/', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    ok.style.color = d.ok ? 'var(--grn)' : 'var(--red)'; ok.textContent = d.ok ? '✓ saved' : 'did not save';
+    setTimeout(() => ok.textContent = '', 1800);
+  }).catch(() => { ok.style.color = 'var(--red)'; ok.textContent = 'did not save'; });
+}
 function tickAll(on){ document.querySelectorAll('.ex-tick').forEach(c => c.checked = on); updCount(); }
 function updCount(){
   const el = document.getElementById('ex-count'); if (!el) return;

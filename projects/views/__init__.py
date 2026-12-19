@@ -132,3 +132,4 @@ from .crm import (
 )
 from .crm_email import crm_email_upload, crm_pending_confirm, crm_pending_discard
 from .project_emails import project_emails, project_email_upload, project_email_attachment, project_email_delete, project_email_resolve
+from .tidy import tidy_page, tidy_count, tidy_dismiss, crm_person_merge

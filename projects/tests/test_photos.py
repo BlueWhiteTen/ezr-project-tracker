@@ -1059,3 +1059,100 @@ class UsualRoleDefaultTests(PhotoBase):
         self.assertEqual(ProjectPerson.objects.get(person=self.known).role, self.role)
         self.client.post('/project/%d/people/add/' % self.project.pk, {'person': self.plain.pk, 'role': ''})
         self.assertIsNone(ProjectPerson.objects.get(person=self.plain).role)
+
+
+class TidyUpTests(PhotoBase):
+    def mk(self, name, **kw):
+        from projects.models import CustomerProfile
+        return CustomerProfile.objects.create(name=name, **kw)
+
+    def pairs(self):
+        from projects.views.tidy import customer_pairs
+        return {frozenset((p['a'].name, p['b'].name)): p['why'] for p in customer_pairs()}
+
+    def test_flags_similar_customer_names(self):
+        self.mk('Skims'); self.mk('Skims UK'); self.mk('ACME Ltd'); self.mk('Acme Limited'); self.mk('Skimmer Co'); self.mk('Smith Steel'); self.mk('Smith')
+        p = self.pairs()
+        self.assertIn(frozenset(('Skims', 'Skims UK')), p)
+        self.assertIn('Names are nearly the same', p[frozenset(('Skims', 'Skims UK'))])
+        self.assertIn(frozenset(('ACME Ltd', 'Acme Limited')), p)
+        self.assertNotIn(frozenset(('Skims', 'Skimmer Co')), p)
+        self.assertIn(frozenset(('Smith', 'Smith Steel')), p)            # one name starts with the other
+
+    def test_flags_same_account_vat_email_and_alias(self):
+        self.mk('Alpha', account_number='AB01', vat_number='GB 123 456 789', email='a@x.com')
+        self.mk('Beta', account_number='ab01', vat_number='GB123456789', email2='A@x.com')
+        self.mk('Gamma', aliases='Delta')
+        self.mk('Delta')
+        p = self.pairs()
+        why = p[frozenset(('Alpha', 'Beta'))]
+        for w in ('Same Sage account', 'Same VAT number', 'Same email address'):
+            self.assertIn(w, why)
+        self.assertIn(frozenset(('Gamma', 'Delta')), p)
+
+    def test_branches_and_siblings_are_not_flagged_and_dismissed_pairs_stay_hidden(self):
+        main = self.mk('Skims')
+        uk = self.mk('Skims UK', parent=main)
+        us = self.mk('Skims USA', parent=main)
+        p = self.pairs()
+        self.assertNotIn(frozenset(('Skims', 'Skims UK')), p)
+        self.assertNotIn(frozenset(('Skims UK', 'Skims USA')), p)
+        a, b = self.mk('Zed Ltd'), self.mk('Zed')
+        self.assertIn(frozenset(('Zed Ltd', 'Zed')), self.pairs())
+        r = self.client.post('/tidy/dismiss/', {'kind': 'customer', 'a': b.pk, 'b': a.pk})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn(frozenset(('Zed Ltd', 'Zed')), self.pairs())
+
+    def test_people_pairs_and_merge(self):
+        from projects.models import CrmNote, CrmOrganisation, CrmPerson, ProjectPerson, ContactRole
+        org = CrmOrganisation.objects.create(name='Arch Ltd')
+        role = ContactRole.objects.get(name='Architect')
+        a = CrmPerson.objects.create(name='Dianna Smith', organisation=org, email='d@arch.com')
+        b = CrmPerson.objects.create(name='Dianna Smith', phone='0123', usual_role=role)
+        c = CrmPerson.objects.create(name='D. Smith', email='D@arch.com')
+        CrmPerson.objects.create(name='Pending Pete', email='d@arch.com', pending=True)     # pending never flagged
+        from projects.views.tidy import people_pairs
+        keys = {frozenset((p['a'].pk, p['b'].pk)): p['why'] for p in people_pairs()}
+        self.assertIn('Same email address', keys[frozenset((a.pk, c.pk))])
+        self.assertIn(frozenset((a.pk, b.pk)), keys)
+        ProjectPerson.objects.create(project=self.project, person=b, role=role)
+        CrmNote.objects.create(person=b, text='hello')
+        s = self.client.post('/crm/person/%d/merge/' % b.pk, {'target': a.pk}).json()
+        self.assertEqual(s['summary'], {'project links': 1, 'notes': 1})
+        self.assertTrue(CrmPerson.objects.filter(pk=b.pk).exists())
+        self.assertTrue(self.client.post('/crm/person/%d/merge/' % b.pk, {'target': a.pk, 'confirm': '1'}).json()['ok'])
+        a.refresh_from_db()
+        self.assertFalse(CrmPerson.objects.filter(pk=b.pk).exists())
+        self.assertEqual((a.phone, a.usual_role), ('0123', role))
+        self.assertEqual(ProjectPerson.objects.get(project=self.project).person, a)
+        self.assertEqual(CrmNote.objects.get(text='hello').person, a)
+
+    def test_page_count_and_superuser_only(self):
+        self.mk('Skims'); self.mk('Skims UK')
+        h = self.client.get('/tidy/').content.decode()
+        for s in ('Tidy up', 'Merge, keep', 'Not a duplicate', 'Make “Skims UK”'):
+            self.assertIn(s, h)
+        from django.core.cache import cache
+        cache.delete('tidy_count_v1')
+        self.assertGreaterEqual(self.client.get('/tidy/count/').json()['n'], 1)
+        self.assertIn('tidy-badge', self.client.get('/crm/').content.decode())
+        User.objects.create_user('norm5', password='x')
+        self.client.logout(); self.client.login(username='norm5', password='x')
+        for url in ('/tidy/', '/tidy/count/'):
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.post('/tidy/dismiss/', {'kind': 'customer', 'a': 1, 'b': 2}).status_code, 403)
+        self.assertNotIn('tidy-badge', self.client.get('/').content.decode())
+
+
+class ContactsRoleDropdownTests(PhotoBase):
+    def test_list_has_role_select_that_saves(self):
+        from projects.models import ContactRole, CrmPerson
+        role = ContactRole.objects.get(name='Architect')
+        p = CrmPerson.objects.create(name='Dee')
+        h = self.client.get('/crm/').content.decode()
+        self.assertIn('data-pid="%d"' % p.pk, h)
+        self.assertIn('saveRole(this)', h)
+        self.client.post('/crm/person/%d/' % p.pk, {'action': 'usual_role', 'role': str(role.pk)})
+        p.refresh_from_db()
+        self.assertEqual(p.usual_role, role)
+        self.assertIn('<option value="%d" selected>' % role.pk, self.client.get('/crm/').content.decode())

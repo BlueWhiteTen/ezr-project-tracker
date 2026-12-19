@@ -81,3 +81,9 @@ def project_strip(project, user):
         nxt, kind = project.delivery_date, 'Delivery'
     pinned = bool(user and user.is_authenticated and PinnedProject.objects.filter(user=user, project=project).exists())
     return {'value': value, 'next': nxt, 'next_kind': kind, 'pinned': pinned}
+
+
+@register.filter
+def stack(a, b):
+    """{% for x in a|stack:b %} loops over the two objects."""
+    return [a, b]

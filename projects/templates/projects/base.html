@@ -463,6 +463,8 @@ select.form-input{cursor:pointer;}
   <div class="sb-section">
     <a href="{% url 'customer_list' %}" class="{% if request.resolver_match.url_name == 'customer_list' or request.resolver_match.url_name == 'customer_detail' %}sb-active{% endif %}">Customers</a>
     {% if request.user.is_superuser %}<a href="{% url 'crm_contacts' %}" class="{% if 'crm_' in request.resolver_match.url_name %}sb-active{% endif %}">Contacts (CRM)</a>{% endif %}
+    {% if request.user.is_superuser %}<a href="{% url 'tidy_page' %}" class="{% if request.resolver_match.url_name == 'tidy_page' %}sb-active{% endif %}">🧹 Tidy up <span id="tidy-badge" style="display:none;background:var(--acc);color:#fff;border-radius:99px;padding:0 7px;font-size:.7rem;font-weight:700;margin-left:4px;"></span></a>
+    <script>fetch('/tidy/count/').then(function(r){return r.json();}).then(function(d){var b=document.getElementById('tidy-badge');if(b&&d.n){b.textContent=d.n;b.style.display='inline-block';}}).catch(function(){});</script>{% endif %}
     <a href="{% url 'supplier_list' %}" class="{% if request.resolver_match.url_name == 'supplier_list' or request.resolver_match.url_name == 'supplier_detail' %}sb-active{% endif %}">Suppliers</a>
     {% if features.purchase_orders %}
     <a href="{% url 'po_list' %}" class="{% if 'po_' in request.resolver_match.url_name or request.resolver_match.url_name == 'po_list' %}sb-active{% endif %}" style="padding-left:1.8rem;font-size:.82rem;border-left:3px solid transparent;{% if 'po_' in request.resolver_match.url_name %}border-left-color:var(--acc);background:var(--acc-bg);color:var(--acc);{% endif %}">└ Purchase Orders</a>

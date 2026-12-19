@@ -85,6 +85,8 @@ def customer_set_parent(request, pk):
         return JsonResponse({'ok': False, 'error': f'{c.name} already has branches of its own. Move those first.'}, status=400)
     c.parent = parent
     c.save(update_fields=['parent'])
+    from django.core.cache import cache
+    cache.delete('tidy_count_v1')
     return JsonResponse({'ok': True})
 
 
@@ -122,6 +124,8 @@ def customer_merge(request, pk):
             tgt.aliases = '\n'.join(tgt.alias_list() + extra)
             tgt.save(update_fields=['aliases'])
         src.delete()
+    from django.core.cache import cache
+    cache.delete('tidy_count_v1')
     return JsonResponse({'ok': True, 'url': f'/customers/{tgt.pk}/'})
 
 

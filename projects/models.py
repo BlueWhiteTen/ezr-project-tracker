@@ -1789,3 +1789,16 @@ class ProjectEmailAttachment(models.Model):
 
     class Meta:
         ordering = ['filename']
+
+
+class DuplicateDismissal(models.Model):
+    """A pair the user said is NOT a duplicate, so the Tidy up page stops suggesting it."""
+    KINDS = [('customer', 'Customer'), ('person', 'Contact')]
+    kind  = models.CharField(max_length=10, choices=KINDS)
+    low_id  = models.PositiveIntegerField()
+    high_id = models.PositiveIntegerField()
+    dismissed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [('kind', 'low_id', 'high_id')]
