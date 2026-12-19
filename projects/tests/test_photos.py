@@ -1169,14 +1169,39 @@ class InstallChecklistTests(PhotoBase):
         d.update(kw)
         return Project.objects.create(project_name='CL job', customer='Acme', **d)
 
-    def _post(self, p, n, notes=None):
+    def _post(self, p, n, notes=None, no=0):
         from projects import install_checklist as ic
         data = {}
         for k in ic.KEYS[:n]:
-            data['ok_' + k] = '1'
+            data['a_' + k] = 'yes'
+        for k in ic.KEYS[n:n + no]:
+            data['a_' + k] = 'no'
         for k, v in (notes or {}).items():
             data['note_' + k] = v
         return self.client.post('/project/%d/install-checklist/' % p.pk, data)
+
+    def test_yes_and_no_count_and_complete_when_all_answered(self):
+        p = self._project()
+        d = self._post(p, 10, no=2).json()
+        self.assertEqual((d['yes'], d['no'], d['left'], d['complete']), (10, 2, 3, False))
+        h = self.client.get('/project/%d/report/' % p.pk).content.decode()
+        self.assertIn('id="cl-no-', h)
+        self.assertEqual(h.count('class="cl-row done"'), 12)
+        d = self._post(p, 12, no=3).json()
+        self.assertEqual((d['yes'], d['no'], d['complete']), (12, 3, True))
+
+    def test_note_alone_is_not_answered_and_bad_value_ignored(self):
+        from projects import install_checklist as ic
+        p = self._project()
+        r = self.client.post('/project/%d/install-checklist/' % p.pk, {'note_hours': 'x', 'a_induction': 'maybe'})
+        d = r.json()
+        self.assertEqual(d['done'], 0)
+
+    def test_fitters_certificates_item_and_no_fire_point_item(self):
+        from projects import install_checklist as ic
+        self.assertIn('certs', ic.KEYS)
+        self.assertNotIn('safety', ic.KEYS)
+        self.assertEqual(ic.KEYS.index('certs'), ic.KEYS.index('induction') + 1)
 
     def test_has_15_items(self):
         from projects import install_checklist as ic
@@ -1194,12 +1219,12 @@ class InstallChecklistTests(PhotoBase):
         p = self._project()
         r = self._post(p, 6, {'hours': '07:30 start'})
         d = r.json()
-        self.assertTrue(d['ok']); self.assertEqual((d['done'], d['total'], d['complete']), (6, 15, False))
+        self.assertTrue(d['ok']); self.assertEqual((d['yes'], d['no'], d['done'], d['total'], d['complete']), (6, 0, 6, 15, False))
         from projects.models import InstallChecklist
         self.assertEqual(InstallChecklist.objects.get(project=p).answers['hours']['note'], '07:30 start')
         h = self.client.get('/project/%d/report/' % p.pk).content.decode()
         self.assertIn('07:30 start', h)
-        self.assertIn('checked', h)
+        self.assertIn('id="cl-yes-hours" checked', h)
         d = self._post(p, 15).json()
         self.assertTrue(d['complete'])
         h = self.client.get('/project/%d/report/' % p.pk).content.decode()

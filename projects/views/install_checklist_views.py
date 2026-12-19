@@ -15,7 +15,7 @@ def checklist_context(request, project):
     cl = InstallChecklist.objects.filter(project=project).first()
     answers = (cl.answers if cl else None) or {}
     sections = [{'title': t, 'items': [{'key': k, 'title': n, 'hint': h,
-                                        'ok': bool((answers.get(k) or {}).get('ok')),
+                                        'a': (answers.get(k) or {}).get('a', ''),
                                         'note': (answers.get(k) or {}).get('note', '')}
                                        for k, n, h in items]}
                 for t, items in ic.SECTIONS]

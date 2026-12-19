@@ -24,10 +24,13 @@
 #cl-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9998;}
 .cl-sec{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--acc);margin:1.1rem 0 .4rem;padding-bottom:.3rem;border-bottom:1px solid var(--bdr);}
 .cl-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.1fr);gap:.8rem;align-items:start;padding:.55rem .2rem;border-bottom:1px solid var(--bdr);}
-.cl-row input[type=checkbox]{width:20px;height:20px;margin-top:.15rem;cursor:pointer;accent-color:#16a34a;}
+.cl-yn{display:flex;gap:.7rem;margin-top:.1rem;}
+.cl-yn label{display:flex;align-items:center;gap:.3rem;font-size:.82rem;font-weight:600;cursor:pointer;color:var(--txt2);}
+.cl-yn input[type=checkbox]{width:19px;height:19px;cursor:pointer;accent-color:#16a34a;}
 .cl-row .cl-t{font-weight:600;font-size:.9rem;}
 .cl-row .cl-h{font-size:.76rem;color:var(--mut);margin-top:.1rem;}
-.cl-row.ok .cl-t{color:#16a34a;}
+.cl-row.done{background:rgba(22,163,74,.09);}
+.cl-row.done .cl-t{color:#16a34a;}
 .cl-row textarea{width:100%;min-height:2.3rem;resize:vertical;font:inherit;font-size:.85rem;padding:.4rem .55rem;border:1px solid var(--bdr);border-radius:var(--rad);background:var(--surf2);color:var(--txt);}
 @media(max-width:700px){.cl-row{grid-template-columns:auto minmax(0,1fr);}.cl-row textarea{grid-column:1 / -1;}}
 @media(max-width:768px){.report-layout{grid-template-columns:1fr;}}
@@ -312,13 +315,16 @@
     </div>
   </div>
   <div style="padding:.4rem 1.3rem 1rem;overflow-y:auto;flex:1;">
-    <div style="font-size:.8rem;color:var(--mut);margin-top:.6rem;">Tick each item once it is confirmed (or does not apply) and add a note, e.g. the time, name or restriction.</div>
+    <div style="font-size:.8rem;color:var(--mut);margin-top:.6rem;">Tick Yes or No for each item and add a note, e.g. the time, name or restriction. An item turns green once it is answered.</div>
     {% for sec in cl_sections %}
     <div class="cl-sec">{{ sec.title }}</div>
     {% for it in sec.items %}
-    <div class="cl-row {% if it.ok %}ok{% endif %}" data-key="{{ it.key }}">
-      <input type="checkbox" id="cl-ok-{{ it.key }}" {% if it.ok %}checked{% endif %} onchange="clTick(this)">
-      <label for="cl-ok-{{ it.key }}" style="cursor:pointer;"><div class="cl-t">{{ it.title }}</div><div class="cl-h">{{ it.hint }}</div></label>
+    <div class="cl-row {% if it.a %}done{% endif %}" data-key="{{ it.key }}">
+      <div class="cl-yn">
+        <label><input type="checkbox" id="cl-yes-{{ it.key }}" {% if it.a == 'yes' %}checked{% endif %} onchange="clTick('{{ it.key }}','yes')">Yes</label>
+        <label><input type="checkbox" id="cl-no-{{ it.key }}" {% if it.a == 'no' %}checked{% endif %} onchange="clTick('{{ it.key }}','no')">No</label>
+      </div>
+      <div><div class="cl-t">{{ it.title }}</div><div class="cl-h">{{ it.hint }}</div></div>
       <textarea id="cl-note-{{ it.key }}" placeholder="Note" rows="1">{{ it.note }}</textarea>
     </div>
     {% endfor %}
@@ -337,11 +343,12 @@
   var CL_KEYS=[{% for sec in cl_sections %}{% for it in sec.items %}'{{ it.key }}',{% endfor %}{% endfor %}];
   var CL_URL='{% url "install_checklist_save" project.pk %}', CL_CSRF='{{ csrf_token }}';
   var CL_WARN_DAYS={{ cl_status.days|default_if_none:"null" }};
-  var st={done:{{ cl_status.done }},total:{{ cl_status.total }},complete:{% if cl_status.complete %}true{% else %}false{% endif %},warn:{% if cl_status.warn %}true{% else %}false{% endif %},days:CL_WARN_DAYS};
+  var st={yes:{{ cl_status.yes }},no:{{ cl_status.no }},done:{{ cl_status.done }},total:{{ cl_status.total }},complete:{% if cl_status.complete %}true{% else %}false{% endif %},warn:{% if cl_status.warn %}true{% else %}false{% endif %},days:CL_WARN_DAYS};
   function paint(){
     var chip=document.getElementById('cl-chip'), cnt=document.getElementById('cl-count'), w=document.getElementById('cl-warn');
     var cls='cl-chip'+(st.complete?' done':(st.warn?' warn':''));
-    var txt=st.complete?'✓ Checklist complete':(st.done+' of '+st.total+' confirmed');
+    var txt=st.complete?'✓ Checklist complete':(st.yes+' yes · '+st.no+' no · '+(st.total-st.done)+' not answered');
+    if(st.complete)txt+=' ('+st.yes+' yes, '+st.no+' no)';
     if(chip){chip.className=cls;chip.textContent=txt;}
     if(cnt){cnt.className=cls;cnt.textContent=txt;}
     if(w){
@@ -349,25 +356,32 @@
       else{w.style.display='none';}
     }
   }
+  function ans(k){var y=document.getElementById('cl-yes-'+k).checked, n=document.getElementById('cl-no-'+k).checked; return y?'yes':(n?'no':'');}
   function recount(){
-    var n=0; CL_KEYS.forEach(function(k){if(document.getElementById('cl-ok-'+k).checked)n++;});
-    st.done=n; st.complete=(n===st.total);
+    var y=0,n=0; CL_KEYS.forEach(function(k){var a=ans(k); if(a==='yes')y++; else if(a==='no')n++;});
+    st.yes=y; st.no=n; st.done=y+n; st.complete=(st.done===st.total);
     if(st.complete)st.warn=false;
     paint();
   }
-  window.clTick=function(box){box.closest('.cl-row').classList.toggle('ok',box.checked);recount();};
+  window.clTick=function(k,which){
+    var y=document.getElementById('cl-yes-'+k), n=document.getElementById('cl-no-'+k);
+    if(which==='yes'&&y.checked)n.checked=false;
+    if(which==='no'&&n.checked)y.checked=false;
+    document.querySelector('.cl-row[data-key="'+k+'"]').classList.toggle('done',y.checked||n.checked);
+    recount();
+  };
   window.openChecklist=function(){document.getElementById('cl-overlay').style.display='block';document.getElementById('cl-modal').style.display='flex';};
   window.closeChecklist=function(){document.getElementById('cl-overlay').style.display='none';document.getElementById('cl-modal').style.display='none';};
   window.saveChecklist=function(){
     var fd=new FormData(); fd.append('csrfmiddlewaretoken',CL_CSRF);
     CL_KEYS.forEach(function(k){
-      if(document.getElementById('cl-ok-'+k).checked)fd.append('ok_'+k,'1');
+      var a=ans(k); if(a)fd.append('a_'+k,a);
       fd.append('note_'+k,document.getElementById('cl-note-'+k).value);
     });
     var b=document.getElementById('cl-save'); b.disabled=true; b.textContent='Saving…';
     fetch(CL_URL,{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}}).then(function(r){return r.json();}).then(function(d){
       b.disabled=false; b.textContent='Save';
-      if(d&&d.ok){st.done=d.done;st.total=d.total;st.complete=d.complete;st.warn=d.warn;st.days=d.days;paint();
+      if(d&&d.ok){st.yes=d.yes;st.no=d.no;st.done=d.done;st.total=d.total;st.complete=d.complete;st.warn=d.warn;st.days=d.days;paint();
         document.getElementById('cl-saved').textContent='Saved just now';
         if(d.complete)setTimeout(closeChecklist,600);}
       else{document.getElementById('cl-saved').textContent='Could not save, please try again.';}
