@@ -90,6 +90,7 @@ urlpatterns = [
     path('leave/add/',                     views.leave_add,             name='leave_add'),
     path('leave/<int:pk>/delete/',         views.leave_delete,          name='leave_delete'),
     path('project/<int:pk>/report/',       views.install_report,        name='install_report'),
+    path('project/<int:pk>/install-checklist/', views.install_checklist_save, name='install_checklist_save'),
     path('report/photo/<int:pk>/delete/',  views.delete_report_photo,   name='delete_report_photo'),
     path('report/photo/<int:pk>/file/',    views.report_photo_file,     name='report_photo_file'),
     path('report/photo/<int:pk>/thumb/',   views.report_photo_thumb,    name='report_photo_thumb'),

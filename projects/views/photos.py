@@ -16,6 +16,7 @@ from ..models import Project, ProjectLog, Customer, Comment, Message, Notificati
 from ..forms import RegisterForm, ProjectForm
 from .utils import check_upload
 from ..models import BulkPhoto
+from .install_checklist_views import checklist_context
 from .photo_tags import page_links, common_tag_ids, tag_data, selected_filters, filter_photos, tag_lines, apply_categories, parse_ids, groups as tag_groups
 
 
@@ -95,6 +96,7 @@ def install_report(request, pk):
         'satisfaction_notes': report.satisfaction_notes.all(),
         'project_pk': project.pk,
         'fitting_crews': FittingCrew.objects.all(),
+        **checklist_context(request, project),
     })
 
 

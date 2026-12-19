@@ -87,3 +87,9 @@ def project_strip(project, user):
 def stack(a, b):
     """{% for x in a|stack:b %} loops over the two objects."""
     return [a, b]
+
+
+@register.simple_tag
+def checklist_status(project):
+    from ..install_checklist import status
+    return status(project)

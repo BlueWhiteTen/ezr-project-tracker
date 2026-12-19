@@ -16,6 +16,20 @@
 .upload-zone{display:block;border:2px dashed var(--bdr);border-radius:var(--rad);padding:1.5rem;text-align:center;color:var(--mut);cursor:pointer;transition:all .15s;margin-top:.6rem;}
 .upload-zone:hover{border-color:var(--acc);color:var(--acc);background:var(--acc-bg);}
 .upload-zone input{display:none;}
+.cl-chip{display:inline-flex;align-items:center;gap:.35rem;font-size:.85rem;font-weight:600;padding:.28rem .7rem;border-radius:999px;border:1px solid var(--bdr);background:var(--surf2);color:var(--mut);}
+.cl-chip.done{background:rgba(22,163,74,.14);border-color:#16a34a;color:#16a34a;}
+.cl-chip.warn{background:rgba(217,119,6,.14);border-color:#d97706;color:#d97706;}
+.cl-warnline{margin-top:.6rem;font-size:.82rem;font-weight:600;color:#d97706;}
+#cl-modal{display:none;position:fixed;inset:3vh 0 0 0;margin:0 auto;width:min(980px,96vw);height:94vh;max-height:94vh;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad-lg);box-shadow:0 8px 32px rgba(0,0,0,.35);z-index:9999;flex-direction:column;}
+#cl-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9998;}
+.cl-sec{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--acc);margin:1.1rem 0 .4rem;padding-bottom:.3rem;border-bottom:1px solid var(--bdr);}
+.cl-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1.1fr);gap:.8rem;align-items:start;padding:.55rem .2rem;border-bottom:1px solid var(--bdr);}
+.cl-row input[type=checkbox]{width:20px;height:20px;margin-top:.15rem;cursor:pointer;accent-color:#16a34a;}
+.cl-row .cl-t{font-weight:600;font-size:.9rem;}
+.cl-row .cl-h{font-size:.76rem;color:var(--mut);margin-top:.1rem;}
+.cl-row.ok .cl-t{color:#16a34a;}
+.cl-row textarea{width:100%;min-height:2.3rem;resize:vertical;font:inherit;font-size:.85rem;padding:.4rem .55rem;border:1px solid var(--bdr);border-radius:var(--rad);background:var(--surf2);color:var(--txt);}
+@media(max-width:700px){.cl-row{grid-template-columns:auto minmax(0,1fr);}.cl-row textarea{grid-column:1 / -1;}}
 @media(max-width:768px){.report-layout{grid-template-columns:1fr;}}
 {% endblock %}
 
@@ -36,6 +50,17 @@
   <div class="report-layout">
     <div>
       <div class="col-head">Pre-installation</div>
+      {% if user.is_superuser and cl_sections %}
+      <div class="form-card" id="cl-card">
+        <div class="section-title">Installation checklist</div>
+        <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" onclick="openChecklist()">☑ Open checklist</button>
+          <span id="cl-chip" class="cl-chip"></span>
+        </div>
+        <div id="cl-warn" class="cl-warnline" style="display:none;"></div>
+        <div style="font-size:.78rem;color:var(--mut);margin-top:.5rem;">Confirm these with the customer before the install. Only superusers see this for now.</div>
+      </div>
+      {% endif %}
       <div class="form-card">
         <div class="section-title">Job Details</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-bottom:.75rem;">
@@ -271,6 +296,88 @@
   load();
 })();
 </script>
+
+{% if user.is_superuser and cl_sections %}
+<!-- Installation checklist -->
+<div id="cl-overlay" onclick="closeChecklist()"></div>
+<div id="cl-modal" role="dialog" aria-label="Installation checklist">
+  <div style="padding:1rem 1.3rem;border-bottom:1px solid var(--bdr);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;">
+    <div>
+      <div style="font-weight:700;font-size:1.1rem;">Installation checklist</div>
+      <div style="font-size:.8rem;color:var(--mut);">{{ project.customer }}{% if project.location %} · {{ project.location }}{% endif %}{% if project.installation_date %} · Install {{ project.installation_date|date:"d M Y" }}{% endif %}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:.8rem;">
+      <span id="cl-count" class="cl-chip"></span>
+      <button type="button" onclick="closeChecklist()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:var(--mut);" aria-label="Close">✕</button>
+    </div>
+  </div>
+  <div style="padding:.4rem 1.3rem 1rem;overflow-y:auto;flex:1;">
+    <div style="font-size:.8rem;color:var(--mut);margin-top:.6rem;">Tick each item once it is confirmed (or does not apply) and add a note, e.g. the time, name or restriction.</div>
+    {% for sec in cl_sections %}
+    <div class="cl-sec">{{ sec.title }}</div>
+    {% for it in sec.items %}
+    <div class="cl-row {% if it.ok %}ok{% endif %}" data-key="{{ it.key }}">
+      <input type="checkbox" id="cl-ok-{{ it.key }}" {% if it.ok %}checked{% endif %} onchange="clTick(this)">
+      <label for="cl-ok-{{ it.key }}" style="cursor:pointer;"><div class="cl-t">{{ it.title }}</div><div class="cl-h">{{ it.hint }}</div></label>
+      <textarea id="cl-note-{{ it.key }}" placeholder="Note" rows="1">{{ it.note }}</textarea>
+    </div>
+    {% endfor %}
+    {% endfor %}
+  </div>
+  <div style="padding:.75rem 1.3rem;border-top:1px solid var(--bdr);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-shrink:0;">
+    <div id="cl-saved" style="font-size:.78rem;color:var(--mut);">{% if cl_updated %}Last saved {{ cl_updated|date:"d M Y H:i" }}{% if cl_updated_by %} by {{ cl_updated_by }}{% endif %}{% endif %}</div>
+    <div style="display:flex;gap:.6rem;">
+      <button type="button" class="btn btn-ghost" onclick="closeChecklist()">Close</button>
+      <button type="button" class="btn btn-primary" id="cl-save" onclick="saveChecklist()">Save</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var CL_KEYS=[{% for sec in cl_sections %}{% for it in sec.items %}'{{ it.key }}',{% endfor %}{% endfor %}];
+  var CL_URL='{% url "install_checklist_save" project.pk %}', CL_CSRF='{{ csrf_token }}';
+  var CL_WARN_DAYS={{ cl_status.days|default_if_none:"null" }};
+  var st={done:{{ cl_status.done }},total:{{ cl_status.total }},complete:{% if cl_status.complete %}true{% else %}false{% endif %},warn:{% if cl_status.warn %}true{% else %}false{% endif %},days:CL_WARN_DAYS};
+  function paint(){
+    var chip=document.getElementById('cl-chip'), cnt=document.getElementById('cl-count'), w=document.getElementById('cl-warn');
+    var cls='cl-chip'+(st.complete?' done':(st.warn?' warn':''));
+    var txt=st.complete?'✓ Checklist complete':(st.done+' of '+st.total+' confirmed');
+    if(chip){chip.className=cls;chip.textContent=txt;}
+    if(cnt){cnt.className=cls;cnt.textContent=txt;}
+    if(w){
+      if(st.warn){w.style.display='block';w.textContent='⚠ Install '+(st.days===0?'is today':'in '+st.days+' day'+(st.days===1?'':'s'))+' and the checklist is not complete.';}
+      else{w.style.display='none';}
+    }
+  }
+  function recount(){
+    var n=0; CL_KEYS.forEach(function(k){if(document.getElementById('cl-ok-'+k).checked)n++;});
+    st.done=n; st.complete=(n===st.total);
+    if(st.complete)st.warn=false;
+    paint();
+  }
+  window.clTick=function(box){box.closest('.cl-row').classList.toggle('ok',box.checked);recount();};
+  window.openChecklist=function(){document.getElementById('cl-overlay').style.display='block';document.getElementById('cl-modal').style.display='flex';};
+  window.closeChecklist=function(){document.getElementById('cl-overlay').style.display='none';document.getElementById('cl-modal').style.display='none';};
+  window.saveChecklist=function(){
+    var fd=new FormData(); fd.append('csrfmiddlewaretoken',CL_CSRF);
+    CL_KEYS.forEach(function(k){
+      if(document.getElementById('cl-ok-'+k).checked)fd.append('ok_'+k,'1');
+      fd.append('note_'+k,document.getElementById('cl-note-'+k).value);
+    });
+    var b=document.getElementById('cl-save'); b.disabled=true; b.textContent='Saving…';
+    fetch(CL_URL,{method:'POST',body:fd,headers:{'X-Requested-With':'XMLHttpRequest'}}).then(function(r){return r.json();}).then(function(d){
+      b.disabled=false; b.textContent='Save';
+      if(d&&d.ok){st.done=d.done;st.total=d.total;st.complete=d.complete;st.warn=d.warn;st.days=d.days;paint();
+        document.getElementById('cl-saved').textContent='Saved just now';
+        if(d.complete)setTimeout(closeChecklist,600);}
+      else{document.getElementById('cl-saved').textContent='Could not save, please try again.';}
+    }).catch(function(){b.disabled=false;b.textContent='Save';document.getElementById('cl-saved').textContent='Could not save, please try again.';});
+  };
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeChecklist();});
+  paint();
+})();
+</script>
+{% endif %}
 
 <!-- Crew Manager Modal -->
 <div id="crew-overlay" onclick="closeCrewManager()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9998;"></div>

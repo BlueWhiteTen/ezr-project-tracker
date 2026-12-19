@@ -57,7 +57,7 @@
     <span class="ph-gap"></span>
     <a class="ph-tab ph-tab2 {% if active == 'docs' %}on{% endif %}" href="{% url 'project_files_page' project.pk %}">📄 Documents</a>
     <a class="ph-tab ph-tab2 {% if active == 'survey' %}on{% endif %}" href="{% url 'project_survey_page' project.pk %}">📷 Survey photos</a>
-    <a class="ph-tab ph-tab2 {% if active == 'post' %}on{% endif %}" href="{% url 'install_report' project.pk %}">📋 Installation info</a>
+    <a class="ph-tab ph-tab2 {% if active == 'post' %}on{% endif %}" href="{% url 'install_report' project.pk %}">📋 Installation info{% if request.user.is_superuser and project.installation_required %}{% checklist_status project as cls %}{% if cls.complete %} <span title="Installation checklist complete" style="color:#16a34a;font-weight:700;">✓</span>{% elif cls.warn %} <span title="Installation checklist not complete, install is close" style="color:#d97706;font-weight:700;">⚠</span>{% endif %}{% endif %}</a>
     {% if request.user.is_superuser %}<a class="ph-tab ph-tab2 {% if active == 'people' %}on{% endif %}" href="{% url 'project_people' project.pk %}">👥 People</a>{% endif %}
     {% if request.user.is_superuser %}<a class="ph-tab ph-tab2 {% if active == 'emails' %}on{% endif %}" href="{% url 'project_emails' project.pk %}">✉ Emails</a>{% endif %}
   </div>

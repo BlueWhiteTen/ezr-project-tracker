@@ -466,6 +466,17 @@ class InstallationReport(models.Model):
         return f"Report — {self.project}"
 
 
+class InstallChecklist(models.Model):
+    """Pre-install checklist confirmed by the office (see install_checklist.py)."""
+    project    = models.OneToOneField(Project, on_delete=models.CASCADE, related_name='install_checklist')
+    answers    = models.JSONField(default=dict, blank=True)
+    updated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Install checklist — {self.project}"
+
+
 class PhotoGroup(models.Model):
     """A filter on the photo library (Type, Upright colour, ...). 'type' is the main category the
     others depend on; superusers can add and rename the rest."""

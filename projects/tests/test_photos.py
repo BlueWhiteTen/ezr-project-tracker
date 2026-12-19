@@ -1156,3 +1156,75 @@ class ContactsRoleDropdownTests(PhotoBase):
         p.refresh_from_db()
         self.assertEqual(p.usual_role, role)
         self.assertIn('<option value="%d" selected>' % role.pk, self.client.get('/crm/').content.decode())
+
+
+class InstallChecklistTests(PhotoBase):
+    def _project(self, days=None, **kw):
+        from datetime import date, timedelta
+        from projects.models import Project
+        d = {}
+        if days is not None:
+            d = dict(installation_required=True, installation_date_type='exact',
+                     installation_date=date.today() + timedelta(days=days))
+        d.update(kw)
+        return Project.objects.create(project_name='CL job', customer='Acme', **d)
+
+    def _post(self, p, n, notes=None):
+        from projects import install_checklist as ic
+        data = {}
+        for k in ic.KEYS[:n]:
+            data['ok_' + k] = '1'
+        for k, v in (notes or {}).items():
+            data['note_' + k] = v
+        return self.client.post('/project/%d/install-checklist/' % p.pk, data)
+
+    def test_has_15_items(self):
+        from projects import install_checklist as ic
+        self.assertEqual(ic.TOTAL, 15)
+        self.assertEqual(len(set(ic.KEYS)), 15)
+
+    def test_button_and_modal_for_superuser(self):
+        p = self._project()
+        h = self.client.get('/project/%d/report/' % p.pk).content.decode()
+        self.assertIn('Open checklist', h)
+        self.assertIn('id="cl-modal"', h)
+        self.assertIn('Start time and working hours', h)
+
+    def test_save_partial_then_complete(self):
+        p = self._project()
+        r = self._post(p, 6, {'hours': '07:30 start'})
+        d = r.json()
+        self.assertTrue(d['ok']); self.assertEqual((d['done'], d['total'], d['complete']), (6, 15, False))
+        from projects.models import InstallChecklist
+        self.assertEqual(InstallChecklist.objects.get(project=p).answers['hours']['note'], '07:30 start')
+        h = self.client.get('/project/%d/report/' % p.pk).content.decode()
+        self.assertIn('07:30 start', h)
+        self.assertIn('checked', h)
+        d = self._post(p, 15).json()
+        self.assertTrue(d['complete'])
+        h = self.client.get('/project/%d/report/' % p.pk).content.decode()
+        self.assertIn('complete:true', h)
+
+    def test_warning_when_install_close_and_incomplete(self):
+        p = self._project(days=3)
+        d = self._post(p, 4).json()
+        self.assertTrue(d['warn']); self.assertEqual(d['days'], 3)
+        self.assertIn('⚠', self.client.get('/project/%d/report/' % p.pk).content.decode())
+        self.assertFalse(self._post(p, 15).json()['warn'])
+        self.assertIn('Installation checklist complete', self.client.get('/project/%d/report/' % p.pk).content.decode())
+
+    def test_no_warning_when_far_away_or_month_only(self):
+        p = self._project(days=30)
+        self.assertFalse(self._post(p, 2).json()['warn'])
+        q = self._project(days=2, installation_date_type='month', installation_month='2099-01')
+        self.assertFalse(self._post(q, 2).json()['warn'])
+
+    def test_superusers_only(self):
+        from django.contrib.auth.models import User
+        p = self._project()
+        User.objects.create_user('norm6', password='x')
+        self.client.logout(); self.client.login(username='norm6', password='x')
+        self.assertEqual(self._post(p, 3).status_code, 403)
+        h = self.client.get('/project/%d/report/' % p.pk).content.decode()
+        self.assertNotIn('id="cl-modal"', h)
+        self.assertNotIn('Open checklist', h)
