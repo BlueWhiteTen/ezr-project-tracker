@@ -6,6 +6,7 @@
 <p style="color:var(--mut);font-size:.9rem;margin-bottom:1rem;">Everyone involved in your projects: architects, contractors, consultants and customers' staff. Add people here or from a project's 👥 People tab. Superusers only for now.</p>
 <form method="get" class="crm-row">
   <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="group" value="{{ group }}">
   <input class="crm-in" name="q" value="{{ q }}" placeholder="Search..." style="flex:1;min-width:200px;" onchange="this.form.submit()">
   {% if view == 'companies' %}
   <select class="crm-in" name="type" onchange="this.form.submit()"><option value="">All types</option>{% for v, n in org_types %}<option value="{{ v }}"{% if v == type_sel %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
@@ -13,7 +14,8 @@
   <select class="crm-in" name="role" onchange="this.form.submit()"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}"{% if role_sel == r.pk|stringformat:"s" %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
   {% endif %}
   <select class="crm-in" name="sort" onchange="this.form.submit()"><option value="projects"{% if sort == 'projects' %} selected{% endif %}>Sort: most projects</option><option value="name"{% if sort == 'name' %} selected{% endif %}>Sort: name</option></select>
-  <a class="btn btn-ghost btn-sm" href="?view={{ view }}">✕ Clear filters</a>
+  {% if view != 'companies' %}<button type="button" class="btn btn-sm {% if group %}btn-primary{% else %}btn-ghost{% endif %}" onclick="this.form.group.value='{% if group %}{% else %}company{% endif %}';this.form.submit()" title="List people under their company">🏢 {% if group %}Sorted by company ✓{% else %}Sort by company{% endif %}</button>{% endif %}
+  <a class="btn btn-ghost btn-sm" href="?view={{ view }}{% if group %}&group=company{% endif %}">✕ Clear filters</a>
   <a class="btn btn-ghost btn-sm" href="?view=people">People ({{ n_people }})</a>
   <a class="btn btn-ghost btn-sm" href="?view=companies">Companies ({{ n_orgs }})</a>
   <a class="btn btn-ghost btn-sm" href="{% url 'crm_roles' %}">⚙ Roles</a>
@@ -46,6 +48,19 @@
     {% empty %}<tr><td colspan="5" style="color:var(--mut);">No companies yet.</td></tr>{% endfor %}
   </table>
 {% else %}
+  {% if group %}
+  <table class="crm-table crm-grouped">
+    <tr><th style="width:28px;"><input type="checkbox" id="tick-all" title="Tick all" onclick="tickAll(this.checked)"></th><th>Name</th><th>Email</th><th>Roles</th><th>Projects</th><th>Customers</th></tr>
+    {% for g in groups %}
+    <tr class="co-row"><td colspan="6"><div class="co-line"><input type="checkbox" class="grp-tick" data-grp="{{ g.n }}" title="Tick everyone at this company" onclick="tickGroup(this)">{% if g.org %}<a class="crm-l" href="{% url 'crm_company' g.org.pk %}">{{ g.org.name }}</a><span class="co-n">{{ g.people|length }} {{ g.people|length|pluralize:"person,people" }}</span><span>{{ g.org.get_org_type_display }}</span>{% else %}<b>No company</b><span class="co-n">{{ g.people|length }} {{ g.people|length|pluralize:"person,people" }}</span>{% endif %}</div></td></tr>
+    {% for p in g.people %}
+    <tr data-id="{{ p.pk }}" data-email="{{ p.email }}" data-grp="{{ g.n }}"><td><input type="checkbox" class="ex-tick" onclick="updCount()"></td><td><div class="crm-person"><span class="crm-av">{{ p.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' p.pk %}">{{ p.name }}</a><small>{{ p.job_title }}</small></div></div></td>
+      <td>{{ p.email }}</td>
+      <td><select class="crm-in role-sel" data-pid="{{ p.pk }}" onchange="saveRole(this)" style="padding:.25rem .4rem;font-size:.82rem;max-width:170px;" title="Usual (default) role"><option value="">(no usual role)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if p.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><span class="role-ok" style="color:var(--grn);font-size:.8rem;margin-left:.25rem;"></span>{% if p.role_names %}<div style="margin-top:.2rem;">{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role" title="Role on an earlier project">{{ r }}</span>{% endif %}{% endfor %}</div>{% endif %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
+    {% endfor %}
+    {% empty %}<tr><td colspan="6" style="color:var(--mut);">Nobody yet. Use + Add person above, or a project's 👥 People tab.</td></tr>{% endfor %}
+  </table>
+  {% else %}
   <table class="crm-table">
     <tr><th style="width:28px;"><input type="checkbox" id="tick-all" title="Tick all" onclick="tickAll(this.checked)"></th><th>Name</th><th>Company</th><th>Roles</th><th>Projects</th><th>Customers</th></tr>
     {% for p in people %}
@@ -54,6 +69,7 @@
       <td><select class="crm-in role-sel" data-pid="{{ p.pk }}" onchange="saveRole(this)" style="padding:.25rem .4rem;font-size:.82rem;max-width:170px;" title="Usual (default) role"><option value="">(no usual role)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if p.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><span class="role-ok" style="color:var(--grn);font-size:.8rem;margin-left:.25rem;"></span>{% if p.role_names %}<div style="margin-top:.2rem;">{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role" title="Role on an earlier project">{{ r }}</span>{% endif %}{% endfor %}</div>{% endif %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
     {% empty %}<tr><td colspan="6" style="color:var(--mut);">Nobody yet. Use + Add person above, or a project's 👥 People tab.</td></tr>{% endfor %}
   </table>
+  {% endif %}
 {% endif %}
 </div>
 <div class="crm-modal-back" id="new-back" onclick="if(event.target===this)closeNew()">
@@ -127,7 +143,10 @@ function saveRole(sel){
     setTimeout(() => ok.textContent = '', 1800);
   }).catch(() => { ok.style.color = 'var(--red)'; ok.textContent = 'did not save'; });
 }
-function tickAll(on){ document.querySelectorAll('.ex-tick').forEach(c => c.checked = on); updCount(); }
+function tickGroup(cb){
+  document.querySelectorAll('tr[data-grp="' + cb.dataset.grp + '"] .ex-tick').forEach(c => c.checked = cb.checked); updCount();
+}
+function tickAll(on){ document.querySelectorAll('.ex-tick,.grp-tick').forEach(c => c.checked = on); updCount(); }
 function updCount(){
   const el = document.getElementById('ex-count'); if (!el) return;
   const t = ticked().length, n = document.querySelectorAll('tr[data-id]').length;

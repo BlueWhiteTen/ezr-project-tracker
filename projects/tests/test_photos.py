@@ -808,17 +808,24 @@ class ProjectEmailTests(PhotoBase):
         return self.client.post('/project/%d/emails/upload/' % self.project.pk, {'files': SimpleUploadedFile(name, data)})
 
     def test_store_email_with_attachment_and_download(self):
-        from projects.models import ProjectEmail
+        from projects.models import ProjectDocument, ProjectEmail
         r = self.up(make_eml(atts=[('plan.pdf', b'%PDF-1 data')], cc='Bob <bob@buildit.com>'))
         self.assertEqual(r.json()['new'], 1)
+        self.assertEqual(r.json()['attachments'], 1)
         e = ProjectEmail.objects.get()
         self.assertEqual(e.subject, 'Unit 5 drawings')
         self.assertIn('Drawings attached', e.body)
-        a = e.attachments.get()
-        self.assertEqual((a.filename, a.size), ('plan.pdf', 11))
-        d = self.client.get('/project/%d/emails/attachment/%d/' % (self.project.pk, a.pk))
+        # the email itself is a document titled with its subject, and the attachment is its own document connected to it
+        self.assertEqual((e.document.name, e.document.doc_type), ('Unit 5 drawings', 'email'))
+        a = e.attachment_docs.get()
+        self.assertEqual((a.name, a.file_original_name, a.doc_type, a.from_email_id), ('plan.pdf', 'plan.pdf', 'other', e.pk))
+        d = self.client.get('/document/%d/download/' % a.pk)
         self.assertEqual(d.content, b'%PDF-1 data')
         self.assertIn('attachment;', d['Content-Disposition'])
+        self.assertEqual(d['X-Content-Type-Options'], 'nosniff')
+        ed = self.client.get('/document/%d/download/' % e.document.pk)
+        self.assertIn('attachment;', ed['Content-Disposition'])
+        self.assertIn(b'Unit 5 drawings', ed.content)
 
     def test_people_go_on_project_as_pending_then_confirm_to_crm(self):
         from projects.models import CrmPerson, ProjectPerson
@@ -843,21 +850,23 @@ class ProjectEmailTests(PhotoBase):
         self.assertFalse(ProjectPerson.objects.filter(project=self.project).exists())
 
     def test_newer_reply_replaces_and_keeps_old_attachments(self):
-        from projects.models import ProjectEmail
+        from projects.models import ProjectDocument, ProjectEmail
         self.up(make_eml(atts=[('plan.pdf', b'old')]))
         r = self.up(make_eml(subject='RE: Unit 5 drawings', mid='<m2@x>', refs='<m1@x>', body='Thanks, see below\n',
                              atts=[('rev2.pdf', b'new')], date='Sun, 20 Dec 2026 09:00:00 +0000'))
         self.assertEqual(r.json()['updated'], 1)
         e = ProjectEmail.objects.get()
         self.assertIn('Thanks, see below', e.body)
-        self.assertEqual(sorted(e.attachments.values_list('filename', flat=True)), ['plan.pdf', 'rev2.pdf'])
+        self.assertEqual(sorted(e.attachment_docs.values_list('name', flat=True)), ['plan.pdf', 'rev2.pdf'])
         self.assertEqual(e.message_id, 'm2@x')
+        self.assertEqual(e.document.name, 'RE: Unit 5 drawings')       # title follows the subject unless it was renamed
+        self.assertEqual(ProjectDocument.objects.filter(doc_type='email').count(), 1)
 
     def test_same_attachment_not_duplicated_and_duplicate_email_ignored(self):
         from projects.models import ProjectEmail
         self.up(make_eml(atts=[('plan.pdf', b'same')]))
         self.up(make_eml(subject='RE: Unit 5 drawings', mid='<m2@x>', refs='<m1@x>', atts=[('plan.pdf', b'same')]))
-        self.assertEqual(ProjectEmail.objects.get().attachments.count(), 1)
+        self.assertEqual(ProjectEmail.objects.get().attachment_docs.count(), 1)
         r = self.up(make_eml())                          # the older one dropped again
         self.assertEqual(r.json()['duplicate'], 1)
         self.assertEqual(ProjectEmail.objects.count(), 1)
@@ -895,24 +904,126 @@ class ProjectEmailTests(PhotoBase):
             pe.MAX_ATTACH_TOTAL = old
         from projects.models import ProjectEmail
         e = ProjectEmail.objects.get()
-        self.assertEqual(e.attachments.count(), 1)
+        self.assertEqual(e.attachment_docs.count(), 1)
         self.assertIn('b.pdf', e.attachments_note)
 
-    def test_page_search_delete_and_superuser_only(self):
-        from projects.models import ProjectEmail
+    def test_documents_list_nests_attachments_search_delete_and_superuser_only(self):
+        from projects.models import ProjectDocument, ProjectEmail
         self.up(make_eml(atts=[('plan.pdf', b'x')]))
-        h = self.client.get('/project/%d/emails/' % self.project.pk).content.decode()
-        for s in ('Unit 5 drawings', 'Drag an email here', 'plan.pdf', '✉ Emails'):
-            self.assertIn(s, h)
-        self.assertIn('Unit 5', self.client.get('/project/%d/emails/?q=drawings' % self.project.pk).content.decode())
-        self.assertNotIn('Unit 5 drawings</span>', self.client.get('/project/%d/emails/?q=zzzz' % self.project.pk).content.decode())
-        e = ProjectEmail.objects.get()
-        self.client.post('/project/%d/emails/%d/delete/' % (self.project.pk, e.pk))
-        self.assertEqual(ProjectEmail.objects.count(), 0)
+        rows = self.client.get('/project/%d/documents/' % self.project.pk).json()
+        em = [r for r in rows if r['email_id']][0]
+        att = [r for r in rows if r['parent_email']][0]
+        self.assertEqual((em['name'], em['type'], em['n_attachments'], em['can_edit']), ('Unit 5 drawings', 'email', 1, True))
+        self.assertEqual((att['name'], att['parent_email'], att['parent_name']), ('plan.pdf', em['email_id'], 'Unit 5 drawings'))
+        # the page itself
+        h = self.client.get('/project/%d/files/' % self.project.pk).content.decode()
+        for s_ in ('drag one straight from Outlook', 'doc-search', 'setDocType'):
+            self.assertIn(s_, h)
+        # search: by email body brings its attachment along; by attachment name brings the email along
+        r1 = self.client.get('/project/%d/documents/?q=Drawings+attached' % self.project.pk).json()
+        self.assertEqual({r['name'] for r in r1}, {'Unit 5 drawings', 'plan.pdf'})
+        r2 = self.client.get('/project/%d/documents/?q=plan.pdf' % self.project.pk).json()
+        self.assertEqual({r['name'] for r in r2}, {'Unit 5 drawings', 'plan.pdf'})
+        self.assertEqual(self.client.get('/project/%d/documents/?q=zzzz' % self.project.pk).json(), [])
+        # detail
+        d = self.client.get('/project/%d/emails/%d/' % (self.project.pk, em['email_id'])).json()
+        self.assertIn('Drawings attached', d['body'])
+        # old Emails tab address now goes to Documents; the tab is gone
+        r = self.client.get('/project/%d/emails/' % self.project.pk)
+        self.assertEqual(r.status_code, 302)
+        self.assertNotIn('✉ Emails', self.client.get('/project/%d/files/' % self.project.pk).content.decode())
+        # not superusers: stored emails and their attachments are hidden and cannot be downloaded
+        em_doc = ProjectEmail.objects.get().document
+        att_doc = ProjectDocument.objects.get(pk=att['id'])
+        ProjectDocument.objects.create(project=self.project, name='Plain', doc_type='drawing', file_data=b'z', file_original_name='p.pdf')
         User.objects.create_user('norm3', password='x')
         self.client.logout(); self.client.login(username='norm3', password='x')
-        self.assertEqual(self.client.get('/project/%d/emails/' % self.project.pk).status_code, 403)
+        names = {r['name'] for r in self.client.get('/project/%d/documents/' % self.project.pk).json()}
+        self.assertEqual(names, {'Plain'})
+        self.assertEqual(self.client.get('/document/%d/download/' % em_doc.pk).status_code, 403)
+        self.assertEqual(self.client.get('/document/%d/download/' % att_doc.pk).status_code, 403)
+        self.assertEqual(self.client.post('/document/%d/delete/' % att_doc.pk).status_code, 403)
+        self.assertEqual(self.client.post('/document/%d/update/' % em_doc.pk, {'name': 'x'}).status_code, 403)
         self.assertEqual(self.up(make_eml()).status_code, 403)
+        self.assertEqual(self.client.get('/project/%d/emails/%d/' % (self.project.pk, em['email_id'])).status_code, 403)
+        # deleting the email (as superuser) removes the stored file and its attachments too
+        self.client.logout(); self.client.login(username='p1', password='x')
+        self.client.post('/document/%d/delete/' % em_doc.pk)
+        self.assertEqual(ProjectEmail.objects.count(), 0)
+        self.assertEqual(ProjectDocument.objects.filter(project=self.project).count(), 1)   # only 'Plain' remains
+
+    def test_rename_and_change_type(self):
+        from projects.models import ProjectEmail
+        self.up(make_eml(atts=[('plan.pdf', b'x')]))
+        e = ProjectEmail.objects.get()
+        att = e.attachment_docs.get()
+        r = self.client.post('/document/%d/update/' % att.pk, {'doc_type': 'supplier_quote'})
+        self.assertEqual(r.json()['doc_type'], "Supplier's quote")
+        r = self.client.post('/document/%d/update/' % e.document.pk, {'name': 'Unit 5 - supplier quote email'})
+        self.assertTrue(r.json()['ok'])
+        e.document.refresh_from_db(); att.refresh_from_db()
+        self.assertEqual((e.document.name, att.doc_type), ('Unit 5 - supplier quote email', 'supplier_quote'))
+        self.assertEqual(self.client.post('/document/%d/update/' % att.pk, {'doc_type': 'nonsense'}).status_code, 400)
+        self.assertEqual(self.client.post('/document/%d/update/' % att.pk, {'name': '  '}).status_code, 400)
+        # a renamed title survives a newer copy of the thread
+        self.up(make_eml(subject='RE: Unit 5 drawings', mid='<m2@x>', refs='<m1@x>', atts=[('rev2.pdf', b'new')]))
+        e.refresh_from_db(); e.document.refresh_from_db()
+        self.assertEqual(e.document.name, 'Unit 5 - supplier quote email')
+        self.assertEqual(e.attachment_docs.count(), 2)
+        # the type the user chose stays after the thread is updated
+        att.refresh_from_db()
+        self.assertEqual(att.doc_type, 'supplier_quote')
+
+    def test_normal_documents_unchanged(self):
+        from projects.models import ProjectDocument
+        f = SimpleUploadedFile('d.pdf', b'%PDF-1 hello', content_type='application/pdf')
+        r = self.client.post('/project/%d/documents/' % self.project.pk, {'file': f, 'name': 'My drawing', 'doc_type': 'drawing'})
+        self.assertIn('id', r.json())
+        d = ProjectDocument.objects.get(name='My drawing')
+        resp = self.client.get('/document/%d/download/' % d.pk)
+        self.assertIn('inline;', resp['Content-Disposition'])
+        self.assertEqual(resp.content, b'%PDF-1 hello')
+        self.client.post('/document/%d/delete/' % d.pk)
+        self.assertFalse(ProjectDocument.objects.filter(pk=d.pk).exists())
+
+    def test_old_stored_emails_are_converted_into_documents(self):
+        from projects.models import ProjectDocument, ProjectEmail, ProjectEmailAttachment
+        e = ProjectEmail.objects.create(project=self.project, subject='Old one', sender='x@y.com', body='hello old', date_text='1 Jan 2026')
+        ProjectEmailAttachment.objects.create(email=e, filename='old.pdf', mime='application/pdf', size=3, file_data=b'abc')
+        rows = self.client.get('/project/%d/documents/' % self.project.pk).json()
+        em = [r for r in rows if r['email_id']][0]
+        self.assertEqual((em['name'], em['type'], em['n_attachments']), ('Old one', 'email', 1))
+        e.refresh_from_db()
+        self.assertIn(b'hello old', bytes(e.document.file_data))
+        att = e.attachment_docs.get()
+        self.assertEqual((att.name, bytes(att.file_data)), ('old.pdf', b'abc'))
+        self.assertEqual(ProjectEmailAttachment.objects.count(), 0)
+        self.client.get('/project/%d/documents/' % self.project.pk)            # second load changes nothing
+        self.assertEqual(ProjectDocument.objects.filter(project=self.project).count(), 2)
+
+    def test_people_tab_drop_adds_people_only(self):
+        from projects.models import CrmPerson, ProjectDocument, ProjectEmail, ProjectPerson
+        r = self.client.post('/project/%d/people/email-drop/' % self.project.pk,
+                             {'files': SimpleUploadedFile('a.eml', make_eml(cc='Bob <bob@buildit.com>'))})
+        d = r.json()
+        self.assertTrue(d['ok'])
+        self.assertEqual(d['people'], 2)
+        self.assertEqual(ProjectEmail.objects.count(), 0)
+        self.assertEqual(ProjectDocument.objects.count(), 0)
+        self.assertEqual(ProjectPerson.objects.filter(project=self.project).count(), 2)
+        self.assertTrue(CrmPerson.objects.get(email='dianna@archltd.co.uk').pending)
+        h = self.client.get('/project/%d/people/' % self.project.pk).content.decode()
+        self.assertIn('Drag an email here', h)
+        self.assertIn('To confirm (2)', h)                         # confirm them right on this tab
+        User.objects.create_user('norm4', password='x')
+        self.client.logout(); self.client.login(username='norm4', password='x')
+        self.assertEqual(self.client.post('/project/%d/people/email-drop/' % self.project.pk, {'files': SimpleUploadedFile('a.eml', make_eml())}).status_code, 403)
+
+    def test_dropping_email_in_documents_also_adds_its_people(self):
+        from projects.models import CrmPerson, ProjectPerson
+        self.up(make_eml(cc='Bob <bob@buildit.com>'))
+        self.assertEqual(ProjectPerson.objects.filter(project=self.project).count(), 2)
+        self.assertTrue(CrmPerson.objects.get(email='bob@buildit.com').pending)
 
 
 class CustomerBranchTests(PhotoBase):
@@ -1253,3 +1364,59 @@ class InstallChecklistTests(PhotoBase):
         h = self.client.get('/project/%d/report/' % p.pk).content.decode()
         self.assertNotIn('id="cl-modal"', h)
         self.assertNotIn('Open checklist', h)
+
+
+class ContactsSortByCompanyTests(PhotoBase):
+    def setUp(self):
+        super().setUp()
+        from projects.models import ContactRole, CrmOrganisation, CrmPerson
+        self.zed = CrmOrganisation.objects.create(name='Zed Builders', org_type='contractor')
+        self.arch = CrmOrganisation.objects.create(name='arch ltd', org_type='architect')
+        CrmPerson.objects.create(name='Zoe Zed', organisation=self.zed, email='zoe@zed.com')
+        CrmPerson.objects.create(name='Amy Arch', organisation=self.arch, email='amy@arch.com')
+        CrmPerson.objects.create(name='Bob Arch', organisation=self.arch, email='bob@arch.com')
+        CrmPerson.objects.create(name='Cy Solo', email='cy@gmail.com')
+        CrmPerson.objects.create(name='Pending Pat', organisation=self.arch, pending=True)
+
+    def test_button_and_normal_view_unchanged(self):
+        h = self.client.get('/crm/').content.decode()
+        self.assertIn('Sort by company', h)
+        self.assertNotIn('co-row', h.split('</style>')[-1])
+
+    def test_grouped_view_order_and_content(self):
+        h = self.client.get('/crm/?group=company').content.decode()
+        body = h.split('crm-grouped')[-1]
+        self.assertIn('Sorted by company ✓', h)
+        order = [body.index(x) for x in ('arch ltd', 'Amy Arch', 'Bob Arch', 'Zed Builders', 'Zoe Zed', 'No company', 'Cy Solo')]
+        self.assertEqual(order, sorted(order))                      # companies A-Z, people A-Z, "No company" last
+        self.assertIn('2 people', body)
+        self.assertIn('1 person<', body.replace('</span>', '<'))
+        self.assertIn('amy@arch.com', body)                         # email column replaces the company column
+        self.assertNotIn('Pending Pat', body)                       # pending people stay out
+        self.assertIn('Architect', body)                            # company type shown on the company line
+        self.assertIn('tickGroup(this)', h)
+
+    def test_filters_still_work_in_grouped_view(self):
+        h = self.client.get('/crm/?group=company&q=Zoe').content.decode().split('crm-grouped')[-1]
+        self.assertIn('Zoe Zed', h)
+        self.assertNotIn('Amy Arch', h)
+
+    def test_exports_follow_the_grouped_order(self):
+        import csv, io
+        r = self.client.get('/crm/export/csv/?group=company')
+        rows = list(csv.reader(io.StringIO(r.content.decode('utf-8-sig'))))
+        self.assertEqual([x[0] for x in rows[1:]], ['Amy Arch', 'Bob Arch', 'Zoe Zed', 'Cy Solo'])
+        flat = list(csv.reader(io.StringIO(self.client.get('/crm/export/csv/?sort=name').content.decode('utf-8-sig'))))
+        self.assertEqual([x[0] for x in flat[1:]], ['Amy Arch', 'Bob Arch', 'Cy Solo', 'Zoe Zed'])
+
+    def test_superusers_only(self):
+        User.objects.create_user('norm7', password='x')
+        self.client.logout(); self.client.login(username='norm7', password='x')
+        self.assertEqual(self.client.get('/crm/?group=company').status_code, 403)
+
+
+class ThemeControlsTests(PhotoBase):
+    def test_native_controls_follow_theme(self):
+        h = self.client.get('/').content.decode()
+        self.assertIn('[data-theme="dark"]{color-scheme:dark;}', h)
+        self.assertIn('select option,select optgroup{background-color:var(--surf);color:var(--txt);}', h)

@@ -787,6 +787,7 @@ class ProjectDocument(models.Model):
         ('rams',         'RAMS (old, combined)'),
         ('survey',       'Survey'),
         ('photo',        'Photo'),
+        ('email',        'Email'),
         ('other',        'Other'),
     ]
     project      = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='documents')
@@ -800,6 +801,8 @@ class ProjectDocument(models.Model):
     uploaded_by  = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)
     uploaded_at  = models.DateTimeField(auto_now_add=True)
     notes        = models.CharField(max_length=300, blank=True)
+    # set on files that came out of a dropped email, so they stay connected to it (deleted with it)
+    from_email   = models.ForeignKey('ProjectEmail', null=True, blank=True, on_delete=models.CASCADE, related_name='attachment_docs')
 
     class Meta:
         ordering = ['-uploaded_at']
@@ -1778,6 +1781,8 @@ class ProjectEmail(models.Model):
     message_id = models.CharField(max_length=300, blank=True, db_index=True)
     refs       = models.TextField(blank=True, help_text='Message-IDs of the earlier emails in this thread (space separated)')
     attachments_note = models.CharField(max_length=200, blank=True)
+    # the stored email file itself, shown in the project's Documents (its attachments are ProjectDocument.from_email)
+    document   = models.ForeignKey('ProjectDocument', null=True, blank=True, on_delete=models.SET_NULL, related_name='email_records')
     update_of  = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='possible_updates',
                                    help_text='Set when this looks like a newer copy of another email and needs a decision')
     added_by   = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL)

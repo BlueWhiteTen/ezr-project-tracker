@@ -3,6 +3,14 @@
 {% block content %}
 {% include "projects/_project_tabs.html" with active="people" %}
 {% include "projects/_crm_style.html" %}
+<div class="crm-card" style="padding-bottom:.5rem;">
+  <div id="email-drop" class="crm-drop" style="margin:0;" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="dropEmail(event)" onclick="document.getElementById('email-file').click()">
+    ✉ <b>Drag an email here</b> from Outlook to add the people on it (From, To, CC) to this project as “to confirm”. The email itself is not saved here; to keep an email, drop it on the 📄 Documents page.
+    <div id="email-status" style="font-size:.8rem;margin-top:.3rem;color:var(--mut);"></div>
+    <input type="file" id="email-file" accept=".eml,.msg" multiple style="display:none;" onchange="sendEmails(this.files)">
+  </div>
+</div>
+{% include "projects/_crm_pending.html" %}
 <div class="crm-card">
   <div style="display:flex;align-items:center;margin-bottom:.6rem;gap:.6rem;flex-wrap:wrap;">
     <h2 style="margin:0;flex:1;">People involved</h2>
@@ -40,7 +48,7 @@
       <div class="crm-row"><input class="crm-in" id="np-phone" placeholder="Phone" style="flex:1"><input class="crm-in" id="np-email" placeholder="Email" style="flex:1"></div>
       <div class="crm-row"><input class="crm-in" id="np-org" list="org-list" placeholder="Company (type to pick or create)" style="flex:1">
         <select class="crm-in" id="np-orgtype">{% for v, n in org_types %}<option value="{{ v }}"{% if v == 'other' %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
-      <datalist id="org-list"></datalist>
+      <datalist id="org-list">{% for n in all_orgs %}<option value="{{ n }}">{% endfor %}</datalist>
     </div>
     <div class="crm-row"><label>Role:</label><select class="crm-in" id="ap-role"><option value="">(no role)</option>{% for r in roles %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select>
       {% if request.user.is_superuser %}<a class="crm-l" href="{% url 'crm_roles' %}" style="font-size:.78rem;">edit roles</a>{% endif %}</div>
@@ -98,6 +106,24 @@ async function addPerson(){
   const d = await r.json().catch(() => ({ok:false}));
   if(d.ok) location.reload(); else alert(d.error || 'That did not work.');
 }
+function dropEmail(ev){ ev.preventDefault(); ev.currentTarget.classList.remove('on'); sendEmails(ev.dataTransfer.files); }
+function sendEmails(files){
+  const st = document.getElementById('email-status');
+  if (!files || !files.length){ st.style.color = 'var(--red)'; st.textContent = 'Nothing was received from that drag. Save the email from Outlook (File > Save As) and click here to choose the file instead.'; return; }
+  const fd = new FormData(); Array.from(files).forEach(f => fd.append('files', f));
+  st.style.color = 'var(--mut)'; st.textContent = 'Reading...';
+  fetch("{% url 'project_people_email_drop' project.pk %}", {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    if (!d.ok){ st.style.color = 'var(--red)'; st.textContent = d.error || 'That did not work'; return; }
+    const parts = [];
+    if (d.people) parts.push(d.people + ' new ' + (d.people === 1 ? 'person' : 'people') + ' added as to confirm');
+    if (d.existing) parts.push(d.existing + ' already in Contacts, added to this project');
+    if (d.errors.length) parts.push(d.errors.join('; '));
+    sessionStorage.setItem('projPeopleMsg', parts.join('. ') || 'Nobody new on that email');
+    location.reload();
+  }).catch(() => { st.style.color = 'var(--red)'; st.textContent = 'That did not work'; });
+}
+(function(){ const m = sessionStorage.getItem('projPeopleMsg'), st = document.getElementById('email-status'); if (m && st){ st.style.color = 'var(--txt)'; st.textContent = m; sessionStorage.removeItem('projPeopleMsg'); } })();
+{% include "projects/_crm_pending_js.html" %}
 async function removeLink(id){
   if(!confirm('Remove this person from the project? They stay in Contacts.')) return;
   const r = await fetch('/project/{{ project.pk }}/people/' + id + '/remove/', {method:'POST', headers:{'X-CSRFToken':CSRF}});

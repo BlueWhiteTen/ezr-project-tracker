@@ -62,9 +62,48 @@ def project_documents(request, pk):
         except Exception as e:
             __import__('logging').getLogger('projects').exception('stock.py: handled error')
             return JsonResponse({'error': str(e)}, status=500)
-    docs = project.documents.select_related('uploaded_by').all()
+    return JsonResponse(_document_rows(request, project), safe=False)
+
+
+def _document_rows(request, project):
+    """The Documents list. Superusers also see stored emails, with each email's attachments connected to it."""
+    from ..models import ProjectDocument, ProjectEmail
+    su = request.user.is_superuser
+    emails = {}
+    if su:
+        from .project_emails import ensure_converted
+        ensure_converted(project)
+        emails = {e.document_id: e for e in project.emails.select_related('update_of') if e.document_id}
+    docs = list(project.documents.select_related('uploaded_by', 'from_email').all())
+    q = (request.GET.get('q') or '').strip()
+    if q and su:
+        ql = q.lower()
+        hit_emails = set(ProjectEmail.objects.filter(project=project).filter(
+            Q(subject__icontains=q) | Q(body__icontains=q) | Q(sender__icontains=q) | Q(to_text__icontains=q) | Q(cc_text__icontains=q)
+        ).values_list('pk', flat=True))
+        keep = set()
+        for d in docs:
+            em = emails.get(d.pk)
+            parent = d.from_email_id
+            if ql in (d.name or '').lower() or ql in (d.file_original_name or '').lower() or (em and em.pk in hit_emails) or (parent and parent in hit_emails):
+                keep.add(d.pk)
+                if parent:                          # a matching attachment brings its email along
+                    keep.update(x.pk for x in docs if emails.get(x.pk) and emails[x.pk].pk == parent)
+                if em:                              # a matching email brings its attachments along
+                    keep.update(x.pk for x in docs if x.from_email_id == em.pk)
+        docs = [d for d in docs if d.pk in keep]
+    elif q:
+        ql = q.lower()
+        docs = [d for d in docs if ql in (d.name or '').lower()]
     result = []
+    n_att = {}
     for d in docs:
+        if d.from_email_id:
+            n_att[d.from_email_id] = n_att.get(d.from_email_id, 0) + 1
+    for d in docs:
+        em = emails.get(d.pk)
+        if not su and (d.doc_type == 'email' or d.from_email_id or d.pk in emails):
+            continue                                # stored emails are superusers only for now
         ext = d.file_original_name.split('.')[-1].upper() if d.file_original_name else (d.file.name.split('.')[-1].upper() if d.file else '?')
         result.append({
             'id': d.pk,
@@ -77,25 +116,57 @@ def project_documents(request, pk):
             'uploaded_date': timezone.localtime(d.uploaded_at).strftime('%-d %b %Y'),
             'notes': d.notes,
             'ext': ext,
+            'can_edit': su,
+            'email_id': em.pk if em else None,
+            'parent_email': d.from_email_id,
+            'parent_name': d.from_email.subject if d.from_email_id else '',
+            'n_attachments': n_att.get(em.pk, 0) if em else 0,
+            'maybe_update': em.update_of.subject if (em and em.update_of_id) else '',
         })
-    return JsonResponse(result, safe=False)
+    return result
 
 
+@login_required
+@require_POST
+def document_update(request, pk):
+    """Rename a document and/or change its type (superusers only for now)."""
+    if not request.user.is_superuser:
+        return JsonResponse({'ok': False, 'error': 'Only superusers can edit documents for now.'}, status=403)
+    from ..models import ProjectDocument
+    doc = get_object_or_404(ProjectDocument, pk=pk)
+    if 'name' in request.POST:
+        name = (request.POST.get('name') or '').strip()
+        if not name:
+            return JsonResponse({'ok': False, 'error': 'The title cannot be empty.'}, status=400)
+        doc.name = name[:200]
+    if 'doc_type' in request.POST:
+        t = request.POST.get('doc_type')
+        if t not in dict(ProjectDocument.DOC_TYPES):
+            return JsonResponse({'ok': False, 'error': 'Unknown type.'}, status=400)
+        doc.doc_type = t
+    doc.save(update_fields=['name', 'doc_type'])
+    return JsonResponse({'ok': True, 'name': doc.name, 'type': doc.doc_type, 'doc_type': doc.get_doc_type_display()})
 
 
 @login_required
 def document_download(request, pk):
     doc = get_object_or_404(ProjectDocument, pk=pk)
+    from_email = doc.from_email_id or doc.email_records.exists() or doc.doc_type == 'email'
+    if from_email and not request.user.is_superuser:
+        return HttpResponse('Not allowed', status=403)       # stored emails are superusers only for now
     if doc.file_data:
-        from django.http import HttpResponse
+        filename = (doc.file_original_name or doc.name).replace('"', '').replace('\r', '').replace('\n', '')
+        if from_email:                   # files that came in by email are never opened inside the site
+            response = HttpResponse(bytes(doc.file_data), content_type='application/octet-stream')
+            response['Content-Disposition'] = f'attachment; filename="{filename}"'
+            response['X-Content-Type-Options'] = 'nosniff'
+            return response
         response = HttpResponse(bytes(doc.file_data), content_type=doc.file_mime or 'application/octet-stream')
-        filename = doc.file_original_name or doc.name
         response['Content-Disposition'] = f'inline; filename="{filename}"'
         return response
     elif doc.file:
         from django.http import FileResponse
         return FileResponse(doc.file.open(), content_type='application/octet-stream')
-    from django.http import HttpResponse
     return HttpResponse('File not found', status=404)
 
 
@@ -105,6 +176,17 @@ def document_download(request, pk):
 @require_POST
 def document_delete(request, pk):
     doc = get_object_or_404(ProjectDocument, pk=pk)
+    rec = doc.email_records.first()
+    if rec or doc.from_email_id:
+        if not request.user.is_superuser:
+            return JsonResponse({'ok': False, 'error': 'Not allowed'}, status=403)
+        if rec:                          # deleting a stored email also deletes the attachments that came with it
+            from .project_emails import delete_email
+            delete_email(rec)
+            return JsonResponse({'ok': True})
+        from .project_emails import remove_doc
+        remove_doc(doc)
+        return JsonResponse({'ok': True})
     try:
         if doc.file:
             doc.file.delete(save=False)

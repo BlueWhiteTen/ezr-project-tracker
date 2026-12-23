@@ -104,7 +104,7 @@ from .photo_tags import (
     bulk_photos_action, photo_categories_settings, photo_categories_save,
 )
 from .stock import (
-    project_documents, document_download, document_delete,
+    project_documents, document_download, document_delete, document_update,
     stock_list, product_search_api, stock_activity, stock_price_history, stock_adjust, stock_import, stock_create, stock_print, stock_bulk_category,
     stock_draft_pos_preview, stock_draft_pos_generate,
 )
@@ -132,5 +132,5 @@ from .crm import (
 )
 from .install_checklist_views import install_checklist_save
 from .crm_email import crm_email_upload, crm_pending_confirm, crm_pending_discard
-from .project_emails import project_emails, project_email_upload, project_email_attachment, project_email_delete, project_email_resolve
+from .project_emails import project_emails, project_email_upload, project_email_attachment, project_email_delete, project_email_resolve, project_email_detail, project_people_email_drop
 from .tidy import tidy_page, tidy_count, tidy_dismiss, crm_person_merge

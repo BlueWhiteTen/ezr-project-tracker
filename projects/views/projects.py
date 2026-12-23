@@ -523,7 +523,11 @@ def project_presence(request, pk):
 @login_required
 def project_files_page(request, pk):
     project = get_object_or_404(Project, pk=pk)
-    return render(request, 'projects/project_files.html', {'project': project, 'project_pk': project.pk})
+    from ..models import ProjectDocument
+    return render(request, 'projects/project_files.html', {
+        'project': project, 'project_pk': project.pk,
+        'doc_types': [(v, n) for v, n in ProjectDocument.DOC_TYPES if v != 'rams'] + [('rams', 'RAMS (old, combined)')],
+    })
 
 
 @login_required

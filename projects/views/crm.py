@@ -47,7 +47,9 @@ def project_people(request, pk):
         l.other_projects = max(0, l.other - 1)
         rows.append(l)
     ctx = _ctx_base()
-    ctx.update({'project': project, 'links': rows})
+    pending = CrmPerson.objects.filter(pending=True, project_links__project=project).distinct().order_by('name')
+    ctx.update({'project': project, 'links': rows, 'pending': list(pending),
+                'all_orgs': list(CrmOrganisation.objects.values_list('name', flat=True).order_by('name'))})
     return render(request, 'projects/project_people.html', ctx)
 
 
@@ -148,7 +150,21 @@ def _filtered_people(request):
             names.setdefault(l.person_id, set()).add(l.role.name)
     for p in people:
         p.role_names = sorted(names.get(p.pk, []))
+    if request.GET.get('group') == 'company':      # companies A-Z, people A-Z inside each, people with no company last
+        people.sort(key=lambda p: (p.organisation is None, (p.organisation.name.lower() if p.organisation else ''), p.name.lower()))
     return people
+
+
+def _company_groups(people):
+    """The (already ordered) people split into one block per company, for the grouped Contacts view."""
+    groups, last = [], object()
+    for p in people:
+        key = p.organisation_id
+        if not groups or key != last:
+            groups.append({'org': p.organisation, 'people': [], 'n': len(groups) + 1})
+            last = key
+        groups[-1]['people'].append(p)
+    return groups
 
 
 @superuser_only
@@ -171,6 +187,9 @@ def crm_contacts(request):
     else:
         people = _filtered_people(request)
         ctx['people'] = people
+        ctx['group'] = 'company' if request.GET.get('group') == 'company' else ''
+        if ctx['group']:
+            ctx['groups'] = _company_groups(people)
     ctx['all_orgs'] = list(CrmOrganisation.objects.values_list('name', flat=True).order_by('name'))
     ctx['n_people'] = CrmPerson.objects.filter(pending=False).count()
     ctx['pending'] = list(CrmPerson.objects.filter(pending=True).order_by('-created_at', 'name')) if view != 'companies' else []

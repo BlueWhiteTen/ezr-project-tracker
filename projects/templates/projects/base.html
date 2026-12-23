@@ -217,6 +217,12 @@ h1,h2,h3,.page-title,.ph-top h1{font-family:var(--fh,var(--f));}
 .form-input::placeholder{color:var(--mut2);}
 .form-input.err{border-color:var(--red);}
 select.form-input{cursor:pointer;}
+/* Native controls follow the theme: drop-down lists (the popup has its own background), tick boxes, date pickers, scroll bars */
+:root{color-scheme:light;}
+[data-theme="dark"]{color-scheme:dark;}
+select option,select optgroup{background-color:var(--surf);color:var(--txt);}
+select option:disabled{color:var(--mut2);}
+input[type=checkbox],input[type=radio]{accent-color:var(--acc);}
 .form-group{margin-bottom:1.1rem;}
 .form-label{display:block;font-size:.78rem;font-weight:500;color:var(--txt2);margin-bottom:.35rem;}
 .form-checkbox{width:15px;height:15px;accent-color:var(--acc);cursor:pointer;}

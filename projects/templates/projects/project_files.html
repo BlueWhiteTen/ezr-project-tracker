@@ -7,13 +7,30 @@
 .two-col .form-card{margin-bottom:0;}
 .empty-msg{display:none;color:var(--mut);font-size:.88rem;padding:1.2rem .5rem;text-align:center;}
 .list-box:empty + .empty-msg{display:block;}
+.doc-row{display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:.5px solid var(--bdr);font-size:.85rem;}
+.doc-row.child{margin-left:1.6rem;padding-left:.6rem;border-left:2px solid var(--acc-bdr);background:rgba(37,99,235,.03);}
+.doc-row.email-row{background:var(--acc-bg);}
+.doc-type-sel{width:150px;flex-shrink:0;font-size:.74rem;padding:.2rem .3rem;}
+.doc-title{flex:1;min-width:0;display:flex;align-items:center;gap:.4rem;}
+.doc-title a{color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.doc-title input{flex:1;min-width:0;font-size:.85rem;padding:.2rem .45rem;}
+.doc-mini{background:none;border:none;cursor:pointer;color:var(--mut);font-size:.8rem;padding:2px 5px;flex-shrink:0;}
+.doc-mini:hover{color:var(--acc);}
+.doc-chip{font-size:.68rem;background:var(--surf);border:1px solid var(--bdr);color:var(--mut);padding:0 6px;border-radius:99px;flex-shrink:0;white-space:nowrap;}
+.doc-detail{margin:.2rem 0 .5rem;padding:.6rem .8rem;border:1px solid var(--bdr);border-radius:var(--rad);background:var(--surf);font-size:.82rem;}
+.doc-detail pre{white-space:pre-wrap;font-family:inherit;font-size:.82rem;margin:.5rem 0 0;max-height:420px;overflow:auto;background:var(--surf2);border:1px solid var(--bdr);border-radius:var(--rad);padding:.6rem .7rem;}
+.doc-warn{background:var(--acc-bg);border:1px solid var(--acc);border-radius:var(--rad);padding:.4rem .6rem;margin:.4rem 0;font-size:.8rem;}
+.doc-note{font-size:.8rem;margin-top:.5rem;color:var(--txt2);}
 @media(max-width:800px){.two-col{grid-template-columns:1fr;}.two-col .col-up{order:-1;}}
 {% endblock %}
 {% block content %}
 {% include "projects/_project_tabs.html" with active="docs" %}
 <div class="two-col">
 <div class="form-card col-list" style="border-color:rgba(37,99,235,.3);background:rgba(37,99,235,.03);">
-        <div class="section-title" style="color:#2563eb;">Documents</div>
+        <div class="section-title" style="color:#2563eb;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
+          <span style="flex:1;">Documents</span>
+          {% if request.user.is_superuser %}<input type="search" id="doc-search" class="form-input" placeholder="Search documents and emails..." style="max-width:260px;font-size:.8rem;padding:.3rem .6rem;text-transform:none;letter-spacing:0;font-weight:400;" oninput="searchDocs()">{% endif %}
+        </div>
         <div id="doc-head" style="display:none;align-items:center;gap:.6rem;padding:.3rem 0;border-bottom:1px solid var(--bdr);font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);">
           <span style="width:150px;flex-shrink:0;">Type</span>
           <span style="flex:1;">Title</span>
@@ -23,12 +40,14 @@
         </div>
         <div id="doc-list" class="list-box"></div>
         <div class="empty-msg">No documents uploaded yet</div>
+        <div id="doc-no-match" style="display:none;color:var(--mut);font-size:.88rem;padding:1rem .5rem;text-align:center;">Nothing matches that search.</div>
       </div>
 <div class="form-card col-up" style="border-color:rgba(37,99,235,.3);background:rgba(37,99,235,.03);">
         <div class="section-title" style="color:#2563eb;">Upload</div>
         <div id="doc-dropzone" style="border:2px dashed rgba(37,99,235,.3);border-radius:var(--rad);padding:.75rem;background:rgba(37,99,235,.03);">
           <div class="form-group" style="margin-bottom:.5rem;">
             <label class="form-label">Files <span style="font-weight:400;color:var(--mut2);">(select one or several, or drag &amp; drop here)</span></label>
+            {% if request.user.is_superuser %}<div style="font-size:.76rem;color:var(--mut);margin-bottom:.4rem;">✉ <b>Emails:</b> drag one straight from Outlook (or choose a saved .eml / .msg). It is stored with its subject as the title (you can rename it), each attachment is saved as its own document connected to it, and the people on it are added to the project's 👥 People as “to confirm”.</div>{% endif %}
             <label style="display:flex;align-items:center;gap:.6rem;cursor:pointer;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);padding:.5rem .75rem;font-size:.85rem;color:var(--txt2);" for="doc-file">
               <span style="background:#2563eb;color:#fff;border-radius:4px;padding:3px 10px;font-size:.75rem;font-weight:600;flex-shrink:0;">Choose files</span>
               <span id="doc-file-name">No files chosen</span>
@@ -44,25 +63,18 @@
       </div>
 </div>
 <script>
-// ── Drag & drop onto the upload boxes ───────────────────────────────────────
-function setupDropZone(el, onFiles){
-  if(!el) return;
-  const hi = on => { el.style.outline = on ? '3px solid var(--acc)' : ''; el.style.outlineOffset = on ? '2px' : ''; };
-  ['dragenter','dragover'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); hi(true); }));
-  ['dragleave','drop'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); hi(false); }));
-  el.addEventListener('drop', e => {
-    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-    if(files.length) onFiles(files);
-  });
-}
-// Stop a missed drop from navigating the browser away to the file
-['dragover','drop'].forEach(ev => window.addEventListener(ev, e => e.preventDefault()));
-
 // ── Document upload ──────────────────────────────────────────────────────────
+const IS_SU = {% if request.user.is_superuser %}true{% else %}false{% endif %};
+const DOC_TYPES = [{% for v, n in doc_types %}['{{ v }}', "{{ n|escapejs }}"],{% endfor %}];
+const PROJECT_PK = {{ project.pk }};
+const CSRF = '{{ csrf_token }}';
 let stagedDocFiles = [];  // held here since a real FileList can't be edited in place
+const isEmailFile = f => IS_SU && /\.(eml|msg)$/i.test(f.name || '');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const stage = f => ({file: f, name: f.name, type: isEmailFile(f) ? 'email' : 'other'});
 
 function docFilesChanged(input){
-  stagedDocFiles = Array.from(input.files).map(f => ({file: f, name: f.name, type: 'other'}));
+  stagedDocFiles = Array.from(input.files).map(stage);
   renderStagedDocs();
 }
 
@@ -85,13 +97,18 @@ function renderStagedDocs(){
   uploadBtn.textContent = stagedDocFiles.length > 1 ? `Upload ${stagedDocFiles.length} Documents` : 'Upload Document';
 
   stagedBox.style.display = 'block';
-  const docTypeOptions = [['drawing','Drawing'],['quote','Quote'],['supplier_quote',"Supplier's quote"],['contract','Contract'],['risk_assessment','Risk Assessment'],['method_statement','Method Statement'],['survey','Survey'],['photo','Photo'],['other','Other']];
-  stagedBox.innerHTML = stagedDocFiles.map((sf, i) => `
+  const docTypeOptions = DOC_TYPES.filter(t => t[0] !== 'email' && t[0] !== 'rams');
+  stagedBox.innerHTML = stagedDocFiles.map((sf, i) => isEmailFile(sf.file) ? `
     <div style="display:flex;align-items:center;gap:.5rem;padding:.35rem 0;border-bottom:.5px solid var(--bdr);">
-      <span style="font-size:.7rem;color:var(--mut);flex-shrink:0;width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${sf.file.name}">${sf.file.name}</span>
-      <input type="text" class="form-input doc-staged-name" data-idx="${i}" value="${sf.name.replace(/"/g,'&quot;')}" style="flex:1;font-size:.82rem;padding:.3rem .5rem;">
+      <span style="flex:1;font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(sf.file.name)}">✉ ${esc(sf.file.name)}</span>
+      <span style="font-size:.72rem;color:var(--mut);flex-shrink:0;">email · title taken from the subject</span>
+      <button type="button" onclick="removeStagedDoc(${i})" title="Remove" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:.85rem;padding:2px 6px;flex-shrink:0;">✕</button>
+    </div>` : `
+    <div style="display:flex;align-items:center;gap:.5rem;padding:.35rem 0;border-bottom:.5px solid var(--bdr);">
+      <span style="font-size:.7rem;color:var(--mut);flex-shrink:0;width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(sf.file.name)}">${esc(sf.file.name)}</span>
+      <input type="text" class="form-input doc-staged-name" data-idx="${i}" value="${esc(sf.name)}" style="flex:1;font-size:.82rem;padding:.3rem .5rem;">
       <select class="form-input doc-staged-type" data-idx="${i}" style="width:100px;flex-shrink:0;font-size:.82rem;padding:.3rem .4rem;">
-        ${docTypeOptions.map(([val, lbl]) => `<option value="${val}" ${sf.type === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+        ${docTypeOptions.map(([val, lbl]) => `<option value="${val}" ${sf.type === val ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
       </select>
       <button type="button" onclick="removeStagedDoc(${i})" title="Remove" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:.85rem;padding:2px 6px;flex-shrink:0;">✕</button>
     </div>
@@ -116,31 +133,47 @@ async function uploadDoc(pk){
   const errEl = document.getElementById('doc-error');
   if(errEl) errEl.style.display = 'none';
   btn.disabled = true;
+  const emailFiles = stagedDocFiles.filter(sf => isEmailFile(sf.file));
+  const otherFiles = stagedDocFiles.filter(sf => !isEmailFile(sf.file));
+  const msgs = [], errs = [];
 
-  const list = document.getElementById('doc-list');
-  for(let i = 0; i < stagedDocFiles.length; i++){
-    const sf = stagedDocFiles[i];
-    btn.textContent = `Uploading ${i+1} of ${stagedDocFiles.length}…`;
+  if(emailFiles.length){
+    btn.textContent = 'Reading and saving emails…';
+    const fd = new FormData();
+    emailFiles.forEach(sf => fd.append('files', sf.file));
+    fd.append('csrfmiddlewaretoken', CSRF);
+    try {
+      const r = await fetch(`/project/${pk}/emails/upload/`, {method:'POST', body: fd});
+      const d = await r.json();
+      if(!d.ok){ errs.push(d.error || 'The email could not be saved.'); }
+      else {
+        if(d.new) msgs.push(`${d.new} email${d.new>1?'s':''} saved`);
+        if(d.attachments) msgs.push(`${d.attachments} attachment${d.attachments>1?'s':''} saved with it`);
+        if(d.updated) msgs.push(`${d.updated} updated with newer replies`);
+        if(d.maybe) msgs.push(`${d.maybe} may be an update (see the box inside it)`);
+        if(d.duplicate) msgs.push(`${d.duplicate} already stored`);
+        if(d.people) msgs.push(`${d.people} ${d.people===1?'person':'people'} added to People as “to confirm”`);
+        (d.errors||[]).forEach(e => errs.push(e));
+      }
+    } catch(e){ errs.push('The email could not be saved.'); }
+  }
+
+  for(let i = 0; i < otherFiles.length; i++){
+    const sf = otherFiles[i];
+    btn.textContent = `Uploading ${i+1} of ${otherFiles.length}…`;
     const formData = new FormData();
     formData.append('file', sf.file);
     formData.append('name', sf.name || sf.file.name);
     formData.append('doc_type', sf.type || 'other');
-    formData.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+    formData.append('csrfmiddlewaretoken', CSRF);
     try {
       const r = await fetch(`/project/${pk}/documents/`, { method: 'POST', body: formData });
       const text = await r.text();
       let d;
       try { d = JSON.parse(text); } catch(e) { throw new Error('Server error: ' + text.slice(0,200)); }
       if(d.error){ throw new Error(d.error); }
-      if(list){
-        const row = document.createElement('div');
-        row.style.cssText='display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:.5px solid var(--bdr);font-size:.85rem;';
-        row.innerHTML = docRowHtml(d);
-        list.appendChild(row);
-        syncDocHead();
-      }
     } catch(e) {
-      if(errEl){ errEl.textContent = `"${sf.name}" failed to upload: ${e.message}`; errEl.style.display='block'; }
+      errs.push(`"${sf.name}" failed to upload: ${e.message}`);
     }
   }
 
@@ -148,60 +181,168 @@ async function uploadDoc(pk){
   document.getElementById('doc-file').value = '';
   renderStagedDocs();
   btn.disabled = false;
+  if(errEl){
+    const all = errs.concat(msgs.length ? [] : []);
+    if(errs.length){ errEl.style.color = 'var(--red)'; errEl.textContent = errs.join(' · '); errEl.style.display = 'block'; }
+  }
+  await loadDocs(pk);
+  if(msgs.length && errEl){ errEl.style.color = 'var(--txt)'; errEl.textContent = msgs.join(' · '); errEl.style.display = 'block'; }
 }
 
+// ── The list ─────────────────────────────────────────────────────────────────
+function typeCell(d){
+  if(d.can_edit){
+    return `<span style="width:150px;flex-shrink:0;display:flex;align-items:center;gap:.35rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.66rem;background:var(--acc-bg);color:var(--acc);padding:1px 5px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span>
+      <select class="form-input doc-type-sel" onchange="setDocType(${d.id}, this)" title="Change the type">${DOC_TYPES.map(([v,n]) => `<option value="${v}" ${v===d.type?'selected':''}>${esc(n)}</option>`).join('')}</select></span>`;
+  }
+  return `<span style="width:150px;flex-shrink:0;display:flex;align-items:center;gap:.4rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.7rem;background:var(--acc-bg);color:var(--acc);padding:1px 6px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span><span style="font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.doc_type)}</span></span>`;
+}
 function docRowHtml(d){
-  return `<span style="width:150px;flex-shrink:0;display:flex;align-items:center;gap:.4rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.7rem;background:var(--acc-bg);color:var(--acc);padding:1px 6px;border-radius:3px;flex-shrink:0;">${d.ext}</span><span style="font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.doc_type}</span></span>
-    <a href="${d.url}" target="_blank" style="flex:1;min-width:0;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${d.name}</a>
-    <span style="width:84px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;">${d.uploaded_date || ''}</span>
-    <span style="width:110px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.uploaded_by}</span>
-    <button onclick="deleteDoc(${d.id}, this)" style="width:30px;background:none;border:none;color:var(--red);cursor:pointer;font-size:.9rem;padding:2px 6px;flex-shrink:0;">✕</button>`;
+  const isEmail = d.email_id != null;
+  const chips = (isEmail ? `<span class="doc-chip">✉ email${d.n_attachments ? ' · 📎 ' + d.n_attachments : ''}</span>` : '')
+              + (d.parent_email ? `<span class="doc-chip" title="Came with the email “${esc(d.parent_name)}”">📎 from email</span>` : '')
+              + (d.maybe_update ? `<span class="doc-chip" style="background:var(--acc-bg);color:var(--acc);">possible update</span>` : '');
+  return `${typeCell(d)}
+    <span class="doc-title"><a href="${d.url}" target="_blank" title="${esc(d.name)}">${esc(d.name)}</a>${chips}
+      ${isEmail ? `<button type="button" class="doc-mini" title="Show the email" onclick="toggleEmail(${d.email_id}, this)">▸ Show</button>` : ''}
+      ${d.can_edit ? `<button type="button" class="doc-mini" title="Rename" onclick="renameDoc(${d.id}, this)">✏</button>` : ''}</span>
+    <span style="width:84px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;">${esc(d.uploaded_date || '')}</span>
+    <span style="width:110px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.uploaded_by)}</span>
+    <button onclick="deleteDoc(${d.id}, ${isEmail ? 'true' : 'false'}, ${d.n_attachments || 0})" title="Delete" style="width:30px;background:none;border:none;color:var(--red);cursor:pointer;font-size:.9rem;padding:2px 6px;flex-shrink:0;">✕</button>`;
 }
 function syncDocHead(){
   const l = document.getElementById('doc-list'), h = document.getElementById('doc-head');
   if(l && h) h.style.display = l.children.length ? 'flex' : 'none';
 }
-
-// Load existing docs on page open
-async function loadDocs(pk){
+function addRow(list, d, cls){
+  const row = document.createElement('div');
+  row.className = 'doc-row ' + (cls || '');
+  row.dataset.docId = d.id;
+  row.innerHTML = docRowHtml(d);
+  list.appendChild(row);
+  if(d.email_id != null){
+    const det = document.createElement('div');
+    det.className = 'doc-detail'; det.id = 'em-detail-' + d.email_id; det.style.display = 'none';
+    list.appendChild(det);
+  }
+}
+function renderDocs(docs){
+  const list = document.getElementById('doc-list');
+  list.innerHTML = '';
+  const emailIds = new Set(docs.filter(d => d.email_id != null).map(d => d.email_id));
+  const kids = {};
+  docs.forEach(d => { if(d.parent_email != null && emailIds.has(d.parent_email)) (kids[d.parent_email] = kids[d.parent_email] || []).push(d); });
+  docs.forEach(d => {
+    if(d.parent_email != null && emailIds.has(d.parent_email)) return;      // shown under its email
+    addRow(list, d, d.email_id != null ? 'email-row' : '');
+    if(d.email_id != null) (kids[d.email_id] || []).forEach(k => addRow(list, k, 'child'));
+  });
+  syncDocHead();
+}
+let lastDocs = [];
+async function loadDocs(pk, q){
   const list = document.getElementById('doc-list');
   if(!list) return;
   try {
-    const r = await fetch(`/project/${pk}/documents/`);
-    const docs = await r.json();
-    list.innerHTML = '';
-    docs.forEach(d => {
-      const row = document.createElement('div');
-      row.style.cssText='display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:.5px solid var(--bdr);font-size:.85rem;';
-      row.dataset.docId = d.id;
-      row.innerHTML = docRowHtml(d);
-      list.appendChild(row);
-    });
-    syncDocHead();
+    const r = await fetch(`/project/${pk}/documents/` + (q ? '?q=' + encodeURIComponent(q) : ''));
+    lastDocs = await r.json();
+    renderDocs(lastDocs);
+    const nm = document.getElementById('doc-no-match');
+    if(nm) nm.style.display = (q && !lastDocs.length) ? 'block' : 'none';
   } catch(e) { console.log('Could not load docs', e); }
 }
-{% if project %}document.addEventListener('DOMContentLoaded', ()=>loadDocs({{ project.pk }}));{% endif %}
+let searchTimer = null;
+function searchDocs(){
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => loadDocs(PROJECT_PK, document.getElementById('doc-search').value.trim()), 250);
+}
+document.addEventListener('DOMContentLoaded', () => loadDocs(PROJECT_PK));
 
-// ── Document delete ──────────────────────────────────────────────────────────
-async function deleteDoc(id, btn){
-  if(!confirm('Delete this document?')) return;
-  const r = await fetch(`/document/${id}/delete/`, {
-    method: 'POST',
-    headers: { 'X-CSRFToken': '{{ csrf_token }}' }
-  });
-  const d = await r.json();
-  if(d.ok){
-    // Remove the row from the DOM
-    btn.closest('div').remove();
-    syncDocHead();
-  } else {
-    alert('Could not delete document.');
-  }
+// ── Editing: type drop-down, rename ──────────────────────────────────────────
+async function postUpdate(id, fields){
+  const fd = new FormData(); Object.keys(fields).forEach(k => fd.append(k, fields[k])); fd.append('csrfmiddlewaretoken', CSRF);
+  const r = await fetch(`/document/${id}/update/`, {method:'POST', body: fd});
+  return r.json().catch(() => ({ok:false, error:'That did not work.'}));
+}
+async function setDocType(id, sel){
+  const d = await postUpdate(id, {doc_type: sel.value});
+  if(!d.ok){ alert(d.error || 'Could not change the type.'); loadDocs(PROJECT_PK, (document.getElementById('doc-search')||{}).value); }
+}
+function renameDoc(id, btn){
+  const cell = btn.closest('.doc-title'), a = cell.querySelector('a');
+  const old = a.textContent;
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.className = 'form-input'; inp.value = old; inp.maxLength = 200;
+  cell.replaceChild(inp, a); btn.style.display = 'none'; inp.focus(); inp.select();
+  let done = false;
+  const finish = async save => {
+    if(done) return; done = true;
+    const name = inp.value.trim();
+    if(save && name && name !== old){
+      const d = await postUpdate(id, {name});
+      if(d.ok){ a.textContent = d.name; a.title = d.name; } else { alert(d.error || 'Could not rename.'); }
+    }
+    cell.replaceChild(a, inp); btn.style.display = '';
+  };
+  inp.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); finish(true); } if(e.key === 'Escape'){ finish(false); } });
+  inp.addEventListener('blur', () => finish(true));
 }
 
+// ── Showing a stored email ───────────────────────────────────────────────────
+async function toggleEmail(eid, btn){
+  const det = document.getElementById('em-detail-' + eid);
+  if(det.style.display !== 'none'){ det.style.display = 'none'; btn.textContent = '▸ Show'; return; }
+  btn.textContent = '▾ Hide'; det.style.display = 'block';
+  if(det.dataset.loaded) return;
+  det.textContent = 'Loading…';
+  try {
+    const d = await (await fetch(`/project/${PROJECT_PK}/emails/${eid}/`)).json();
+    det.innerHTML = (d.update_of ? `<div class="doc-warn">Looks like a newer copy of “${esc(d.update_of)}” already stored. <a href="#" onclick="resolveEmail(${eid},'replace');return false;">Replace the old one</a> (its attachments are kept) or <a href="#" onclick="resolveEmail(${eid},'keep');return false;">keep both</a>.</div>` : '')
+      + `<div style="color:var(--mut);"><b>From:</b> ${esc(d.sender)}<br>${d.to ? `<b>To:</b> ${esc(d.to)}<br>` : ''}${d.cc ? `<b>CC:</b> ${esc(d.cc)}<br>` : ''}<b>Date:</b> ${esc(d.date)}</div>`
+      + `<pre>${esc(d.body)}</pre>` + (d.note ? `<div class="doc-note" style="color:var(--red);">${esc(d.note)}</div>` : '');
+    det.dataset.loaded = '1';
+  } catch(e){ det.textContent = 'Could not load the email.'; }
+}
+async function resolveEmail(eid, action){
+  const fd = new FormData(); fd.append('action', action); fd.append('csrfmiddlewaretoken', CSRF);
+  await fetch(`/project/${PROJECT_PK}/emails/${eid}/resolve/`, {method:'POST', body: fd});
+  loadDocs(PROJECT_PK, (document.getElementById('doc-search')||{}).value);
+}
+
+// ── Document delete ──────────────────────────────────────────────────────────
+async function deleteDoc(id, isEmail, nAtt){
+  const msg = isEmail
+    ? ('Delete this email' + (nAtt ? ' and its ' + nAtt + ' attachment' + (nAtt > 1 ? 's' : '') : '') + ' from the project? This cannot be undone.')
+    : 'Delete this document?';
+  if(!confirm(msg)) return;
+  const r = await fetch(`/document/${id}/delete/`, { method: 'POST', headers: { 'X-CSRFToken': CSRF } });
+  const d = await r.json().catch(() => ({ok:false}));
+  if(d.ok) loadDocs(PROJECT_PK, (document.getElementById('doc-search')||{}).value);
+  else alert(d.error || 'Could not delete document.');
+}
+
+// ── Drag & drop onto the upload box ──────────────────────────────────────────
+function setupDropZone(el, onFiles){
+  if(!el) return;
+  const hi = on => { el.style.outline = on ? '3px solid var(--acc)' : ''; el.style.outlineOffset = on ? '2px' : ''; };
+  ['dragenter','dragover'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); hi(true); }));
+  ['dragleave','drop'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); hi(false); }));
+  el.addEventListener('drop', e => {
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    if(files.length) onFiles(files);
+  });
+}
+// Stop a missed drop from navigating the browser away to the file
+['dragover','drop'].forEach(ev => window.addEventListener(ev, e => e.preventDefault()));
 document.addEventListener('DOMContentLoaded', () => {
   setupDropZone(document.getElementById('doc-dropzone'), files => {
-    stagedDocFiles = stagedDocFiles.concat(files.map(f => ({file: f, name: f.name, type: 'other'})));
+    stagedDocFiles = stagedDocFiles.concat(files.map(stage));
+    renderStagedDocs();
+  });
+  // dropping an email anywhere on the list works too
+  setupDropZone(document.querySelector('.col-list'), files => {
+    if(!IS_SU) return;
+    stagedDocFiles = stagedDocFiles.concat(files.map(stage));
     renderStagedDocs();
   });
 });
