@@ -1,0 +1,59 @@
+{% extends 'projects/base.html' %}
+{% block title %}CRM roles — Project Tracker{% endblock %}
+{% block content %}
+{% include "projects/_crm_style.html" %}
+<a href="{% url 'crm_contacts' %}" class="btn btn-ghost btn-sm" style="margin-bottom:.8rem;">← Contacts</a>
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.3rem;">⚙ Project roles</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1rem;max-width:680px;">The roles someone can have on a project. Rename, add new ones, and drag the ⋮⋮ handle to put them in the order you want (saved as you drop). Deleting a role keeps the people on their projects, just without that role.</p>
+<style>
+.role-grip{cursor:grab;user-select:none;color:var(--mut);font-size:1.1rem;letter-spacing:-3px;padding:0 .5rem 0 .2rem;line-height:1;}
+.role-grip:active{cursor:grabbing;}
+.role-row.dragging{opacity:.4;}
+.role-row.over{box-shadow:0 -2px 0 0 var(--acc);}
+.role-row.over-end{box-shadow:0 2px 0 0 var(--acc);}
+</style>
+<div class="crm-card" id="roles">
+  {% for r in roles %}
+  <div class="crm-row role-row" data-id="{{ r.pk }}" style="border-top:1px solid var(--bdr);padding:.35rem 0;">
+    <span class="role-grip" draggable="true" title="Drag to reorder">⋮⋮</span>
+    <input class="crm-in" value="{{ r.name }}" maxlength="80" style="width:240px;">
+    <span style="color:var(--mut);font-size:.78rem;">used on {{ r.n }} project link{{ r.n|pluralize }}</span>
+    <span style="flex:1"></span>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="rename(this)">Save</button>
+    <button type="button" class="btn btn-sm" style="background:var(--red);color:#fff;border:none;" onclick="del(this)">Delete</button>
+  </div>
+  {% endfor %}
+  <div class="crm-row" style="border-top:1px solid var(--bdr);padding-top:.6rem;"><input class="crm-in" id="new-role" placeholder="Add a new role..." maxlength="80" style="width:240px;"><button type="button" class="btn btn-primary btn-sm" onclick="addRole()">+ Add</button></div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+async function post(fd){
+  const r = await fetch('{% url "crm_roles_save" %}', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd});
+  const d = await r.json().catch(() => ({ok:false, error:'Server problem'}));
+  if(!d.ok){ alert(d.error || 'That did not work.'); return false; } return true;
+}
+const rowOf = b => b.closest('.crm-row');
+async function addRole(){ const fd = new FormData(); fd.append('action','add'); fd.append('name', document.getElementById('new-role').value); if(await post(fd)) location.reload(); }
+async function rename(b){ const r = rowOf(b); const fd = new FormData(); fd.append('action','rename'); fd.append('id', r.dataset.id); fd.append('name', r.querySelector('input').value); if(await post(fd)){ b.textContent='Saved ✓'; setTimeout(()=>b.textContent='Save',1500);} }
+async function del(b){ const r = rowOf(b); if(!confirm('Delete the role "' + r.querySelector('input').value + '"?')) return; const fd = new FormData(); fd.append('action','delete'); fd.append('id', r.dataset.id); if(await post(fd)) location.reload(); }
+// drag and drop reordering
+(function(){
+  const box = document.getElementById('roles'); let drag = null;
+  const rows = () => Array.from(box.querySelectorAll('.role-row'));
+  const clear = () => rows().forEach(r => r.classList.remove('over','over-end'));
+  box.addEventListener('dragstart', e => { const g = e.target.closest('.role-grip'); if(!g){ return; } drag = g.closest('.role-row'); drag.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; try{ e.dataTransfer.setData('text/plain', drag.dataset.id); e.dataTransfer.setDragImage(drag, 10, 10); }catch(_){} });
+  box.addEventListener('dragover', e => { if(!drag) return; e.preventDefault(); clear(); const row = e.target.closest('.role-row'); if(!row || row === drag) return; const after = e.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2; row.classList.add(after ? 'over-end' : 'over'); });
+  box.addEventListener('drop', async e => {
+    if(!drag) return; e.preventDefault();
+    const row = e.target.closest('.role-row');
+    if(row && row !== drag){ const after = e.clientY > row.getBoundingClientRect().top + row.offsetHeight / 2; row.parentNode.insertBefore(drag, after ? row.nextSibling : row); }
+    clear(); drag.classList.remove('dragging'); drag = null;
+    const fd = new FormData(); fd.append('action','reorder'); fd.append('order', rows().map(r => r.dataset.id).join(','));
+    if(!(await post(fd))) location.reload();
+  });
+  box.addEventListener('dragend', () => { clear(); if(drag){ drag.classList.remove('dragging'); drag = null; } });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,191 @@
+{% extends 'projects/base.html' %}
+{% block title %}Contacts (CRM) — Project Tracker{% endblock %}
+{% block content %}
+{% include "projects/_crm_style.html" %}
+<h1 style="font-size:1.5rem;font-weight:700;margin-bottom:.2rem;">👥 Contacts (CRM)</h1>
+<p style="color:var(--mut);font-size:.9rem;margin-bottom:1rem;">Everyone involved in your projects: architects, contractors, consultants and customers' staff. Add people here or from a project's 👥 People tab. Superusers only for now.</p>
+<form method="get" class="crm-row">
+  <input type="hidden" name="view" value="{{ view }}">
+  <input type="hidden" name="group" value="{{ group }}">
+  <input class="crm-in" name="q" value="{{ q }}" placeholder="Search..." style="flex:1;min-width:200px;" onchange="this.form.submit()">
+  {% if view == 'companies' %}
+  <select class="crm-in" name="type" onchange="this.form.submit()"><option value="">All types</option>{% for v, n in org_types %}<option value="{{ v }}"{% if v == type_sel %} selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+  {% else %}
+  <select class="crm-in" name="role" onchange="this.form.submit()"><option value="">All roles</option>{% for r in roles %}<option value="{{ r.pk }}"{% if role_sel == r.pk|stringformat:"s" %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+  {% endif %}
+  <select class="crm-in" name="sort" onchange="this.form.submit()"><option value="projects"{% if sort == 'projects' %} selected{% endif %}>Sort: most projects</option><option value="name"{% if sort == 'name' %} selected{% endif %}>Sort: name</option></select>
+  {% if view != 'companies' %}<button type="button" class="btn btn-sm {% if group %}btn-primary{% else %}btn-ghost{% endif %}" onclick="this.form.group.value='{% if group %}{% else %}company{% endif %}';this.form.submit()" title="List people under their company">🏢 {% if group %}Sorted by company ✓{% else %}Sort by company{% endif %}</button>{% endif %}
+  <a class="btn btn-ghost btn-sm" href="?view={{ view }}{% if group %}&group=company{% endif %}">✕ Clear filters</a>
+  <a class="btn btn-ghost btn-sm" href="?view=people">People ({{ n_people }})</a>
+  <a class="btn btn-ghost btn-sm" href="?view=companies">Companies ({{ n_orgs }})</a>
+  {% if request.user.is_superuser %}<a class="btn btn-ghost btn-sm" href="{% url 'crm_roles' %}">⚙ Roles</a>{% endif %}
+</form>
+<div class="crm-row">
+  <button type="button" class="btn btn-primary btn-sm" onclick="openNew('person')">+ Add person</button>
+  <button type="button" class="btn btn-primary btn-sm" onclick="openNew('company')">+ Add company</button>
+  {% if view != 'companies' %}
+  <span style="flex:1"></span>
+  <span id="ex-count" style="color:var(--mut);font-size:.8rem;"></span>
+  <button type="button" class="btn btn-ghost btn-sm" onclick="doExport('xlsx')">⬇ Excel</button>
+  <button type="button" class="btn btn-ghost btn-sm" onclick="doExport('csv')">⬇ CSV</button>
+  <button type="button" class="btn btn-ghost btn-sm" onclick="copyEmails()">📋 Copy emails</button>
+  {% endif %}
+</div>
+{% if view != 'companies' %}
+<div id="email-drop" class="crm-drop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="dropEmail(event)" onclick="document.getElementById('email-file').click()">
+  ✉ <b>Drag an email here</b> from Outlook to find the people on it (From, To and CC), or click to choose a saved email (.eml or .msg)
+  <div id="email-status" style="font-size:.8rem;margin-top:.3rem;color:var(--mut);"></div>
+  <input type="file" id="email-file" accept=".eml,.msg" multiple style="display:none;" onchange="sendEmails(this.files)">
+</div>
+{% include "projects/_crm_pending.html" %}
+{% endif %}
+<div class="crm-card">
+{% if view == 'companies' %}
+  <table class="crm-table">
+    <tr><th>Company</th><th>Type</th><th>People</th><th>Projects</th><th>Town</th></tr>
+    {% for o in companies %}
+    <tr><td><a class="crm-l" href="{% url 'crm_company' o.pk %}">{{ o.name }}</a></td><td>{{ o.get_org_type_display }}</td><td>{{ o.n_people }}</td><td>{{ o.n_projects }}</td><td>{{ o.town }}</td></tr>
+    {% empty %}<tr><td colspan="5" style="color:var(--mut);">No companies yet.</td></tr>{% endfor %}
+  </table>
+{% else %}
+  {% if group %}
+  <table class="crm-table crm-grouped">
+    <tr><th style="width:28px;"><input type="checkbox" id="tick-all" title="Tick all" onclick="tickAll(this.checked)"></th><th>Name</th><th>Email</th><th>Roles</th><th>Projects</th><th>Customers</th></tr>
+    {% for g in groups %}
+    <tr class="co-row"><td colspan="6"><div class="co-line"><input type="checkbox" class="grp-tick" data-grp="{{ g.n }}" title="Tick everyone at this company" onclick="tickGroup(this)">{% if g.org %}<a class="crm-l" href="{% url 'crm_company' g.org.pk %}">{{ g.org.name }}</a><span class="co-n">{{ g.people|length }} {{ g.people|length|pluralize:"person,people" }}</span><span>{{ g.org.get_org_type_display }}</span>{% else %}<b>No company</b><span class="co-n">{{ g.people|length }} {{ g.people|length|pluralize:"person,people" }}</span>{% endif %}</div></td></tr>
+    {% for p in g.people %}
+    <tr data-id="{{ p.pk }}" data-email="{{ p.email }}" data-grp="{{ g.n }}"><td><input type="checkbox" class="ex-tick" onclick="updCount()"></td><td><div class="crm-person"><span class="crm-av">{{ p.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' p.pk %}">{{ p.name }}</a><small>{{ p.job_title }}</small></div></div></td>
+      <td>{{ p.email }}</td>
+      <td><select class="crm-in role-sel" data-pid="{{ p.pk }}" onchange="saveRole(this)" style="padding:.25rem .4rem;font-size:.82rem;max-width:170px;" title="Usual (default) role"><option value="">(no usual role)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if p.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><span class="role-ok" style="color:var(--grn);font-size:.8rem;margin-left:.25rem;"></span>{% if p.role_names %}<div style="margin-top:.2rem;">{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role" title="Role on an earlier project">{{ r }}</span>{% endif %}{% endfor %}</div>{% endif %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
+    {% endfor %}
+    {% empty %}<tr><td colspan="6" style="color:var(--mut);">Nobody yet. Use + Add person above, or a project's 👥 People tab.</td></tr>{% endfor %}
+  </table>
+  {% else %}
+  <table class="crm-table">
+    <tr><th style="width:28px;"><input type="checkbox" id="tick-all" title="Tick all" onclick="tickAll(this.checked)"></th><th>Name</th><th>Company</th><th>Roles</th><th>Projects</th><th>Customers</th></tr>
+    {% for p in people %}
+    <tr data-id="{{ p.pk }}" data-email="{{ p.email }}"><td><input type="checkbox" class="ex-tick" onclick="updCount()"></td><td><div class="crm-person"><span class="crm-av">{{ p.name|slice:":1"|upper }}</span><div><a class="crm-l" href="{% url 'crm_person' p.pk %}">{{ p.name }}</a><small>{{ p.job_title }}</small></div></div></td>
+      <td>{% if p.organisation %}<a class="crm-l" href="{% url 'crm_company' p.organisation.pk %}">{{ p.organisation.name }}</a>{% endif %}</td>
+      <td><select class="crm-in role-sel" data-pid="{{ p.pk }}" onchange="saveRole(this)" style="padding:.25rem .4rem;font-size:.82rem;max-width:170px;" title="Usual (default) role"><option value="">(no usual role)</option>{% for r in roles %}<option value="{{ r.pk }}"{% if p.usual_role_id == r.pk %} selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><span class="role-ok" style="color:var(--grn);font-size:.8rem;margin-left:.25rem;"></span>{% if p.role_names %}<div style="margin-top:.2rem;">{% for r in p.role_names %}{% if r != p.usual_role.name %}<span class="crm-role" title="Role on an earlier project">{{ r }}</span>{% endif %}{% endfor %}</div>{% endif %}</td><td>{{ p.n_projects }}</td><td>{{ p.n_customers }}</td></tr>
+    {% empty %}<tr><td colspan="6" style="color:var(--mut);">Nobody yet. Use + Add person above, or a project's 👥 People tab.</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+{% endif %}
+</div>
+<div class="crm-modal-back" id="new-back" onclick="if(event.target===this)closeNew()">
+  <div class="crm-modal">
+    <div id="form-person">
+      <h2 style="margin:0 0 .6rem;">Add a person</h2>
+      <div class="crm-row"><input class="crm-in" id="p-name" placeholder="Name (required)" style="flex:1"><input class="crm-in" id="p-job" placeholder="Job title" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" id="p-phone" placeholder="Phone" style="flex:1"><input class="crm-in" id="p-email" placeholder="Email" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" id="p-org" list="org-list" placeholder="Company (pick one, or type a new name)" style="flex:1">
+        <select class="crm-in" id="p-orgtype" title="Type, used only if the company is new">{% for v, n in org_types %}<option value="{{ v }}"{% if v == 'other' %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+      <datalist id="org-list">{% for n in all_orgs %}<option value="{{ n }}">{% endfor %}</datalist>
+      <div class="crm-row"><label>Usual role:</label><select class="crm-in" id="p-role"><option value="">(none)</option>{% for r in roles %}<option value="{{ r.pk }}">{{ r.name }}</option>{% endfor %}</select></div>
+    </div>
+    <div id="form-company" style="display:none;">
+      <h2 style="margin:0 0 .6rem;">Add a company</h2>
+      <div class="crm-row"><input class="crm-in" id="c-name" placeholder="Company name (required)" style="flex:1">
+        <select class="crm-in" id="c-type">{% for v, n in org_types %}<option value="{{ v }}"{% if v == 'other' %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+      <div class="crm-row"><input class="crm-in" id="c-phone" placeholder="Phone" style="flex:1"><input class="crm-in" id="c-email" placeholder="Email" style="flex:1"></div>
+      <div class="crm-row"><input class="crm-in" id="c-town" placeholder="Town" style="flex:1"></div>
+    </div>
+    <div id="new-msg" style="display:none;margin:.5rem 0;font-size:.85rem;"></div>
+    <div style="text-align:right;margin-top:.8rem;"><button type="button" class="btn btn-ghost btn-sm" onclick="closeNew()">Cancel</button> <button type="button" class="btn btn-primary btn-sm" onclick="saveNew(false)">Save</button></div>
+  </div>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script>
+const CSRF = '{{ csrf_token }}';
+let newKind = 'person';
+function openNew(kind){
+  newKind = kind;
+  document.getElementById('form-person').style.display = kind === 'person' ? 'block' : 'none';
+  document.getElementById('form-company').style.display = kind === 'company' ? 'block' : 'none';
+  document.getElementById('new-msg').style.display = 'none';
+  document.querySelectorAll('#new-back input').forEach(i => i.value = '');
+  document.getElementById('new-back').style.display = 'flex';
+  document.getElementById(kind === 'person' ? 'p-name' : 'c-name').focus();
+}
+function closeNew(){ document.getElementById('new-back').style.display = 'none'; }
+function esc(s){ return String(s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function saveNew(force){
+  const f = new URLSearchParams(), msg = document.getElementById('new-msg');
+  const v = id => document.getElementById(id).value.trim();
+  if (newKind === 'person'){
+    f.set('name', v('p-name')); f.set('job_title', v('p-job')); f.set('phone', v('p-phone')); f.set('email', v('p-email'));
+    f.set('org_name', v('p-org')); f.set('org_type', document.getElementById('p-orgtype').value); f.set('role', document.getElementById('p-role').value);
+  } else {
+    f.set('name', v('c-name')); f.set('org_type', document.getElementById('c-type').value);
+    f.set('phone', v('c-phone')); f.set('email', v('c-email')); f.set('town', v('c-town'));
+  }
+  if (force) f.set('force', '1');
+  fetch(newKind === 'person' ? "{% url 'crm_person_create' %}" : "{% url 'crm_company_create' %}", {method:'POST', headers:{'X-CSRFToken':CSRF,'Content-Type':'application/x-www-form-urlencoded'}, body:f})
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok){ location.href = d.url; return; }
+      msg.style.display = 'block';
+      if (d.duplicate){
+        msg.style.color = 'var(--txt)';
+        msg.innerHTML = '⚠ <b>' + esc(d.duplicate.name) + '</b>' + (d.duplicate.org ? ' (' + esc(d.duplicate.org) + ')' : '') + ' already exists. <a class="crm-l" href="' + d.duplicate.url + '">Open them</a> or <a class="crm-l" href="#" onclick="saveNew(true);return false;">add anyway</a>.';
+      } else { msg.style.color = 'var(--red)'; msg.textContent = d.error || 'That did not work'; }
+    }).catch(() => { msg.style.display='block'; msg.style.color='var(--red)'; msg.textContent='That did not work'; });
+}
+// Export / copy emails: ticked rows if any are ticked, otherwise the whole list shown
+function ticked(){ return Array.from(document.querySelectorAll('tr[data-id] .ex-tick:checked')).map(c => c.closest('tr')); }
+function chosenRows(){ const t = ticked(); return t.length ? t : Array.from(document.querySelectorAll('tr[data-id]')); }
+function saveRole(sel){
+  const ok = sel.parentNode.querySelector('.role-ok'), fd = new FormData();
+  fd.append('action', 'usual_role'); fd.append('role', sel.value);
+  fetch('/crm/person/' + sel.dataset.pid + '/', {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    ok.style.color = d.ok ? 'var(--grn)' : 'var(--red)'; ok.textContent = d.ok ? '✓ saved' : 'did not save';
+    setTimeout(() => ok.textContent = '', 1800);
+  }).catch(() => { ok.style.color = 'var(--red)'; ok.textContent = 'did not save'; });
+}
+function tickGroup(cb){
+  document.querySelectorAll('tr[data-grp="' + cb.dataset.grp + '"] .ex-tick').forEach(c => c.checked = cb.checked); updCount();
+}
+function tickAll(on){ document.querySelectorAll('.ex-tick,.grp-tick').forEach(c => c.checked = on); updCount(); }
+function updCount(){
+  const el = document.getElementById('ex-count'); if (!el) return;
+  const t = ticked().length, n = document.querySelectorAll('tr[data-id]').length;
+  el.textContent = t ? t + ' ticked' : n + ' contacts';
+}
+function doExport(fmt){
+  const p = new URLSearchParams(location.search); p.delete('view');
+  const t = ticked(); if (t.length) p.set('ids', t.map(r => r.dataset.id).join(','));
+  location.href = "/crm/export/" + fmt + "/?" + p.toString();
+}
+function copyEmails(){
+  const rows = chosenRows(), seen = new Set(), list = [];
+  rows.forEach(r => { const e = (r.dataset.email || '').trim(), k = e.toLowerCase(); if (e && !seen.has(k)){ seen.add(k); list.push(e); } });
+  const skipped = rows.length - list.length;
+  if (!list.length){ alert('None of these contacts has an email address.'); return; }
+  const txt = list.join('; ');
+  const done = () => alert('Copied ' + list.length + ' email address' + (list.length === 1 ? '' : 'es') + (skipped ? ' (' + skipped + ' skipped: no email, or a repeat)' : '') + '. Paste them into the To or Bcc box.');
+  if (navigator.clipboard && window.isSecureContext){ navigator.clipboard.writeText(txt).then(done, () => fallbackCopy(txt, done)); } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, done){ const a = document.createElement('textarea'); a.value = txt; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); done(); } catch(e){ prompt('Copy these addresses:', txt); } a.remove(); }
+
+// ── Drag an email in ──
+function dropEmail(ev){ ev.preventDefault(); ev.currentTarget.classList.remove('on'); sendEmails(ev.dataTransfer.files); }
+function sendEmails(files){
+  const st = document.getElementById('email-status');
+  if (!files || !files.length){ st.style.color = 'var(--red)'; st.textContent = 'Nothing was received from that drag. Save the email from Outlook (File > Save As) and click here to choose the file instead.'; return; }
+  const fd = new FormData(); Array.from(files).forEach(f => fd.append('files', f));
+  st.style.color = 'var(--mut)'; st.textContent = 'Reading...';
+  fetch("{% url 'crm_email_upload' %}", {method:'POST', headers:{'X-CSRFToken':CSRF}, body:fd}).then(r => r.json()).then(d => {
+    if (!d.ok){ st.style.color = 'var(--red)'; st.textContent = d.error || 'That did not work'; return; }
+    let m = d.added + ' new ' + (d.added === 1 ? 'person' : 'people') + ' to confirm';
+    if (d.existing.length) m += '. Already in Contacts: ' + d.existing.join(', ');
+    if (d.errors.length) m += '. ' + d.errors.join('; ');
+    sessionStorage.setItem('crmEmailMsg', m);
+    location.reload();
+  }).catch(() => { st.style.color = 'var(--red)'; st.textContent = 'That did not work'; });
+}
+(function(){ const m = sessionStorage.getItem('crmEmailMsg'), st = document.getElementById('email-status'); if (m && st){ st.style.color = 'var(--txt)'; st.textContent = m; sessionStorage.removeItem('crmEmailMsg'); } })();
+{% include "projects/_crm_pending_js.html" %}
+updCount();
+</script>
+{% endblock %}

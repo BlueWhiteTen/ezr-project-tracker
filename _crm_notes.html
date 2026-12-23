@@ -1,0 +1,36 @@
+{# History and notes. Needs: notes, note_target ('person'|'company'), note_pk #}
+<div class="crm-card"><h2>History and notes</h2>
+  <div class="crm-row">
+    <select class="crm-in" id="nt-kind"><option value="note">Note</option><option value="call">Call</option><option value="email">Email</option><option value="meeting">Meeting</option><option value="quote">Quote</option></select>
+    <input class="crm-in" id="nt-text" placeholder="What happened or was said..." style="flex:1;min-width:200px;">
+  </div>
+  <div class="crm-row">
+    <label style="font-size:.8rem;color:var(--mut);">Follow up on</label><input class="crm-in" type="date" id="nt-follow">
+    <span style="font-size:.76rem;color:var(--mut);">(optional: adds a reminder for you on that morning)</span>
+    <span style="flex:1"></span><button type="button" class="btn btn-primary btn-sm" onclick="addNote()">Add</button>
+  </div>
+  <div style="border-left:2px solid var(--bdr2);margin:.8rem 0 0 .5rem;padding-left:1rem;">
+    {% for n in notes %}
+    <div style="margin-bottom:.8rem;font-size:.86rem;">
+      <b>{{ n.get_kind_display }}</b> - {{ n.text|linebreaksbr }}
+      {% if n.follow_up %}<div style="font-size:.76rem;color:var(--acc);">⏰ Follow up {{ n.follow_up|date:"j M Y" }}{% if n.reminder and n.reminder.sent %} (reminder sent){% endif %}</div>{% endif %}
+      <small style="display:block;color:var(--mut);">{{ n.created_at|date:"j M Y, H:i" }}{% if n.created_by %} · {{ n.created_by.get_full_name|default:n.created_by.username }}{% endif %}
+        {% if request.user.is_superuser %}· <a class="crm-l" style="font-weight:500;" onclick="delNote({{ n.pk }})">delete</a>{% endif %}</small>
+    </div>
+    {% empty %}<div style="color:var(--mut);font-size:.85rem;">Nothing recorded yet.</div>{% endfor %}
+  </div>
+</div>
+<script>
+async function addNote(){
+  const fd = new FormData(); fd.append('kind', document.getElementById('nt-kind').value);
+  fd.append('text', document.getElementById('nt-text').value); fd.append('follow_up', document.getElementById('nt-follow').value);
+  const r = await fetch('{% url "crm_note_add" note_target note_pk %}', {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}, body:fd});
+  const d = await r.json().catch(() => ({ok:false}));
+  if(d.ok) location.reload(); else alert(d.error || 'That did not work.');
+}
+async function delNote(id){
+  if(!confirm('Delete this entry?')) return;
+  const r = await fetch('/crm/note/' + id + '/delete/', {method:'POST', headers:{'X-CSRFToken':'{{ csrf_token }}'}});
+  if((await r.json()).ok) location.reload();
+}
+</script>

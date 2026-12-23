@@ -1,0 +1,73 @@
+{% load project_extras %}
+{# Shared project header + folder tabs. Needs `project`; pass active="main|cost|pick". #}
+<style>
+.ph-wrap{margin:0 0 1rem;}
+.ph-top{display:flex;justify-content:space-between;align-items:flex-start;gap:.6rem;flex-wrap:wrap;margin-bottom:.9rem;}
+.ph-top h1{font-size:1.6rem;font-weight:700;margin:0;letter-spacing:-.02em;}
+.ph-actions{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;}
+.ph-sub{color:var(--mut);font-size:.85rem;margin-top:2px;}
+.ph-tabs{display:flex;gap:4px;align-items:flex-end;padding-left:8px;border-bottom:1px solid var(--bdr);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;}
+.ph-tab{padding:.6rem 1.25rem .55rem;border:1px solid var(--bdr);border-bottom:none;border-radius:12px 12px 0 0;background:var(--surf3);color:var(--mut);font-weight:700;font-size:.9rem;text-decoration:none;position:relative;top:1px;white-space:nowrap;flex:0 0 auto;}
+.ph-gap{flex:1 1 auto;min-width:14px;}
+.ph-tab2{background:var(--acc-bg);border-color:var(--acc-bdr);color:var(--acc-dark);}
+.ph-tab:hover{color:var(--txt);}
+.ph-tab.on,.ph-tab2.on{background:var(--bg);color:var(--txt);border-top:3px solid var(--acc);padding-top:calc(.6rem - 2px);border-bottom:1px solid var(--bg);}
+@media(max-width:640px){.ph-top h1{font-size:1.3rem;}.ph-tabs{padding-left:0;gap:3px;}.ph-tab{padding:.55rem .9rem .5rem;font-size:.82rem;}.ph-tab.on,.ph-tab2.on{padding-top:calc(.55rem - 2px);}.ph-gap{flex:0 0 10px;min-width:10px;}}
+.ph-star{background:none;border:0;font-size:1.4rem;line-height:1;cursor:pointer;color:var(--mut2);padding:0 .2rem;vertical-align:middle;}
+.ph-star.on{color:#f0a020;}
+.ph-strip{display:flex;flex-wrap:wrap;margin:0 0 .9rem;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);overflow:hidden;}
+.ph-cell{padding:.5rem .9rem;border-right:1px solid var(--bdr);flex:1 1 120px;min-width:110px;}
+.ph-cell:last-child{border-right:0;}
+.ph-cell small{display:block;color:var(--mut);font-size:.66rem;text-transform:uppercase;letter-spacing:.04em;font-weight:700;}
+.ph-cell b{font-size:.9rem;font-weight:700;}
+.ph-pill{display:inline-block;padding:.1rem .55rem;border-radius:99px;font-size:.76rem;font-weight:700;background:var(--surf3);color:var(--txt2);}
+.ph-pill.g{background:var(--grn-bg);color:var(--grn);}.ph-pill.a{background:var(--amb-bg);color:var(--amb);}.ph-pill.b{background:var(--blue-bg);color:var(--blue);}.ph-pill.r{background:var(--red-bg);color:var(--red);}
+@media print{.ph-wrap{display:none;}}
+</style>
+<div class="ph-wrap">
+  <div class="ph-top">
+    <div>
+      {% project_strip project request.user as strip %}
+      <h1>{{ project.project_name }} <button type="button" class="ph-star {% if strip.pinned %}on{% endif %}" id="ph-star" title="Pin / unpin this project for you" onclick="phTogglePin()">&#9733;</button></h1>
+      <div class="ph-sub">
+        {% if project.project_number %}{% if project.is_order %}Order No.{% else %}Enquiry No.{% endif %}: <span style="{% if project.is_order %}font-weight:700;color:var(--txt);{% endif %}font-family:var(--fm);">{{ project.project_number }}</span>{% endif %}{% if project.project_number and project.customer %} &nbsp;·&nbsp; {% endif %}{{ project.customer }}
+      </div>
+    </div>
+    <div class="ph-actions">
+      {% if active == 'main' %}
+      <button type="submit" form="project-form" class="btn btn-primary" style="box-shadow:none;">💾 Save Changes</button>
+      <button type="button" class="btn btn-ghost" onclick="duplicateProject()" title="Duplicate this project">⧉ Duplicate</button>
+      {% if request.user.is_superuser %}<a href="{% url 'project_delete' project.pk %}" class="btn btn-ghost" style="color:#dc2626;" title="Delete this project (superusers only)">🗑 Delete</a>{% endif %}
+      {% endif %}
+      <a href="{% url 'dashboard' %}" class="btn btn-ghost">← Back</a>
+    </div>
+  </div>
+  <div class="ph-strip">
+    <div class="ph-cell"><small>Status</small><b><span class="ph-pill {% if project.status == 'completed' or project.status == 'processed' %}g{% elif project.status == 'cancelled' %}r{% elif project.status == 'on_hold' or project.status == 'quoted' %}a{% else %}b{% endif %}">{{ project.get_status_display }}</span></b></div>
+    <div class="ph-cell"><small>{% if strip.next %}{{ strip.next_kind }}{% else %}Fitting / delivery{% endif %}</small><b>{% if strip.next %}{{ strip.next|date:"D j M" }}{% else %}<span style="color:var(--mut);font-weight:500;">Not set</span>{% endif %}</b></div>
+    <div class="ph-cell"><small>Quote value</small><b>{% if strip.value %}£{{ strip.value|floatformat:2 }}{% else %}<span style="color:var(--mut);font-weight:500;">—</span>{% endif %}</b></div>
+    <div class="ph-cell"><small>Payment</small><b>{% if project.payment_method %}<span class="ph-pill b">{{ project.get_payment_method_display }}</span>{% else %}<span style="color:var(--mut);font-weight:500;">—</span>{% endif %}</b></div>
+    {% if project.rams_required %}<div class="ph-cell"><small>RAMS</small><b>{% if project.rams_sent %}<span class="ph-pill g">Sent</span>{% else %}<span class="ph-pill a">Not sent</span>{% endif %}</b></div>{% endif %}
+    {% if project.is_blocked or project.no_customer_signature %}<div class="ph-cell"><small>Flags</small><b>{% if project.is_blocked %}<span class="ph-pill r" title="{{ project.blocked_reason }}">⛔ Blocked{% if project.blocked_reason %}: {{ project.blocked_reason|truncatechars:30 }}{% endif %}</span>{% endif %}{% if project.no_customer_signature %} <span class="ph-pill a">No signature</span>{% endif %}</b></div>{% endif %}
+  </div>
+  <div class="ph-tabs">
+    <a class="ph-tab {% if active == 'main' %}on{% endif %}" href="{% url 'project_edit' project.pk %}">📁 Main project</a>
+    <a class="ph-tab {% if active == 'cost' %}on{% endif %}" href="{% url 'project_cost' project.pk %}">💰 Costing &amp; Quoting</a>
+    <a class="ph-tab {% if active == 'pick' %}on{% endif %}" href="{% url 'picking_list_view' project.pk %}">📦 Picking list</a>
+    <span class="ph-gap"></span>
+    <a class="ph-tab ph-tab2 {% if active == 'docs' %}on{% endif %}" href="{% url 'project_files_page' project.pk %}">📄 Documents</a>
+    <a class="ph-tab ph-tab2 {% if active == 'survey' %}on{% endif %}" href="{% url 'project_survey_page' project.pk %}">📷 Survey photos</a>
+    <a class="ph-tab ph-tab2 {% if active == 'post' %}on{% endif %}" href="{% url 'install_report' project.pk %}">📋 Installation info{% if project.installation_required %}{% checklist_status project as cls %}{% if cls.complete %} <span title="Installation checklist complete" style="color:#16a34a;font-weight:700;">✓</span>{% elif cls.warn %} <span title="Installation checklist not complete, install is close" style="color:#d97706;font-weight:700;">⚠</span>{% endif %}{% endif %}</a>
+    <a class="ph-tab ph-tab2 {% if active == 'people' %}on{% endif %}" href="{% url 'project_people' project.pk %}">👥 People</a>
+  </div>
+</div>
+<script>(function(){var t=document.querySelector('.ph-tab.on');if(t&&t.scrollIntoView){var w=t.parentNode;w.scrollLeft=Math.max(0,t.offsetLeft-w.clientWidth/2+t.offsetWidth/2);}})();</script>
+<script>
+(function(){
+  function csrf(){var m=document.cookie.match(/csrftoken=([^;]+)/);return m?m[1]:'';}
+  window.phTogglePin=function(){
+    fetch('/project/{{ project.pk }}/pin/',{method:'POST',headers:{'X-CSRFToken':csrf()}}).then(function(r){return r.json();})
+      .then(function(d){document.getElementById('ph-star').classList.toggle('on',!!d.pinned);});
+  };
+})();
+</script>
