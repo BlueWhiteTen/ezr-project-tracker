@@ -1,6 +1,6 @@
-"""Pre-install checklist pop-up on the Installation info page (superusers only for now)."""
+"""Pre-install checklist pop-up on the Installation info page ."""
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponseForbidden, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_POST
 
@@ -9,9 +9,7 @@ from ..models import InstallChecklist, Project
 
 
 def checklist_context(request, project):
-    """Extra template context for install_report; empty for non-superusers."""
-    if not request.user.is_superuser:
-        return {}
+    """Extra template context for install_report."""
     cl = InstallChecklist.objects.filter(project=project).first()
     answers = (cl.answers if cl else None) or {}
     sections = [{'title': t, 'items': [{'key': k, 'title': n, 'hint': h,
@@ -27,8 +25,6 @@ def checklist_context(request, project):
 @login_required
 @require_POST
 def install_checklist_save(request, pk):
-    if not request.user.is_superuser:
-        return HttpResponseForbidden('Only superusers can use this part of the tracker for now.')
     project = get_object_or_404(Project, pk=pk)
     answers = ic.clean_answers(request.POST)
     cl, _ = InstallChecklist.objects.get_or_create(project=project)

@@ -18,7 +18,7 @@
   <a class="btn btn-ghost btn-sm" href="?view={{ view }}{% if group %}&group=company{% endif %}">✕ Clear filters</a>
   <a class="btn btn-ghost btn-sm" href="?view=people">People ({{ n_people }})</a>
   <a class="btn btn-ghost btn-sm" href="?view=companies">Companies ({{ n_orgs }})</a>
-  <a class="btn btn-ghost btn-sm" href="{% url 'crm_roles' %}">⚙ Roles</a>
+  {% if request.user.is_superuser %}<a class="btn btn-ghost btn-sm" href="{% url 'crm_roles' %}">⚙ Roles</a>{% endif %}
 </form>
 <div class="crm-row">
   <button type="button" class="btn btn-primary btn-sm" onclick="openNew('person')">+ Add person</button>

@@ -27,7 +27,7 @@
       <td>{% if l.role %}<span class="crm-role">{{ l.role.name }}</span>{% endif %}{% if l.note %}<small style="display:block;color:var(--mut);">{{ l.note }}</small>{% endif %}</td>
       <td>{{ l.person.phone }}{% if l.person.phone and l.person.email %}<br>{% endif %}<small style="color:var(--mut);">{{ l.person.email }}</small></td>
       <td>{% if l.other_projects %}<span class="crm-chip">{{ l.other_projects }} other project{{ l.other_projects|pluralize }}</span>{% endif %}</td>
-      <td><button type="button" class="btn btn-ghost btn-sm" onclick="removeLink({{ l.pk }})">Remove</button></td>
+      <td>{% if request.user.is_superuser %}<button type="button" class="btn btn-ghost btn-sm" onclick="removeLink({{ l.pk }})">Remove</button>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

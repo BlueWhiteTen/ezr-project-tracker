@@ -68,7 +68,7 @@ def project_documents(request, pk):
 def _document_rows(request, project):
     """The Documents list. Superusers also see stored emails, with each email's attachments connected to it."""
     from ..models import ProjectDocument, ProjectEmail
-    su = request.user.is_superuser
+    su = True                                   # everyone who is logged in sees stored emails and can edit
     emails = {}
     if su:
         from .project_emails import ensure_converted
@@ -102,8 +102,6 @@ def _document_rows(request, project):
             n_att[d.from_email_id] = n_att.get(d.from_email_id, 0) + 1
     for d in docs:
         em = emails.get(d.pk)
-        if not su and (d.doc_type == 'email' or d.from_email_id or d.pk in emails):
-            continue                                # stored emails are superusers only for now
         ext = d.file_original_name.split('.')[-1].upper() if d.file_original_name else (d.file.name.split('.')[-1].upper() if d.file else '?')
         result.append({
             'id': d.pk,
@@ -116,7 +114,8 @@ def _document_rows(request, project):
             'uploaded_date': timezone.localtime(d.uploaded_at).strftime('%-d %b %Y'),
             'notes': d.notes,
             'ext': ext,
-            'can_edit': su,
+            'can_edit': True,
+            'can_delete': request.user.is_superuser or not (em or d.from_email_id),
             'email_id': em.pk if em else None,
             'parent_email': d.from_email_id,
             'parent_name': d.from_email.subject if d.from_email_id else '',
@@ -129,9 +128,7 @@ def _document_rows(request, project):
 @login_required
 @require_POST
 def document_update(request, pk):
-    """Rename a document and/or change its type (superusers only for now)."""
-    if not request.user.is_superuser:
-        return JsonResponse({'ok': False, 'error': 'Only superusers can edit documents for now.'}, status=403)
+    """Rename a document and/or change its type."""
     from ..models import ProjectDocument
     doc = get_object_or_404(ProjectDocument, pk=pk)
     if 'name' in request.POST:
@@ -152,8 +149,6 @@ def document_update(request, pk):
 def document_download(request, pk):
     doc = get_object_or_404(ProjectDocument, pk=pk)
     from_email = doc.from_email_id or doc.email_records.exists() or doc.doc_type == 'email'
-    if from_email and not request.user.is_superuser:
-        return HttpResponse('Not allowed', status=403)       # stored emails are superusers only for now
     if doc.file_data:
         filename = (doc.file_original_name or doc.name).replace('"', '').replace('\r', '').replace('\n', '')
         if from_email:                   # files that came in by email are never opened inside the site

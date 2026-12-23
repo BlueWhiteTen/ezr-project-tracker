@@ -9,7 +9,9 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
 from ..models import ContactRole, CrmNote, CrmOrganisation, CrmPerson, ProjectPerson
-from .crm import _clean, superuser_only
+from django.contrib.auth.decorators import login_required
+
+from .crm import _clean
 
 OWN_DOMAINS = {'ezrshelving.com'}
 FREE_MAIL = {'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'hotmail.co.uk', 'live.com', 'live.co.uk',
@@ -258,7 +260,7 @@ def suggest_from_email(filename, data, project=None, info=None):
 
 # ── views ───────────────────────────────────────────────────────────────────────
 
-@superuser_only
+@login_required
 @require_POST
 def crm_email_upload(request):
     files = request.FILES.getlist('files')[:20]
@@ -283,7 +285,7 @@ def crm_email_upload(request):
     return JsonResponse({'ok': True, 'added': added, 'existing': existing, 'skipped': skipped, 'errors': errors})
 
 
-@superuser_only
+@login_required
 @require_POST
 def crm_pending_confirm(request, pk):
     p = CrmPerson.objects.filter(pk=pk, pending=True).first()
@@ -318,7 +320,7 @@ def crm_pending_confirm(request, pk):
     return JsonResponse({'ok': True})
 
 
-@superuser_only
+@login_required
 @require_POST
 def crm_pending_discard(request, pk):
     CrmPerson.objects.filter(pk=pk, pending=True).delete()

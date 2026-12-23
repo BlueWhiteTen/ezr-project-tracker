@@ -493,13 +493,28 @@ class CrmTests(PhotoBase):
         p = CrmPerson.objects.get(name='No Role Nina')
         self.assertTrue(self.client.post(f'/project/{self.project.pk}/people/add/', {'person': p.pk, 'role': ''}).json()['ok'] is False)
 
-    def test_superusers_only(self):
+    def test_normal_users_can_use_contacts_but_not_delete_merge_or_roles(self):
+        from projects.models import CrmPerson, CrmOrganisation, ProjectPerson
+        o = CrmOrganisation.objects.create(name='Open Co'); pe = CrmPerson.objects.create(name='Open Olly', organisation=o)
+        link = ProjectPerson.objects.create(project=self.project, person=pe)
         User.objects.create_user('plain5', password='x'); self.client.login(username='plain5', password='x')
-        for u in ('/crm/', '/crm/roles/', f'/project/{self.project.pk}/people/'):
-            self.assertEqual(self.client.get(u).status_code, 403, u)
-        self.assertEqual(self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'X'}).status_code, 403)
-        self.assertNotContains(self.client.get('/'), 'Contacts (CRM)')
-        self.assertNotContains(self.client.get(f'/project/{self.project.pk}/edit/'), '👥 People')
+        for u in ('/crm/', f'/project/{self.project.pk}/people/', f'/crm/person/{pe.pk}/', f'/crm/company/{o.pk}/'):
+            self.assertEqual(self.client.get(u).status_code, 200, u)
+        self.assertTrue(self.client.post(f'/project/{self.project.pk}/people/add/', {'name': 'Added Ann'}).json()['ok'])
+        self.assertEqual(self.client.post('/crm/person/new/', {'name': 'Fresh Fred'}).status_code, 200)
+        self.assertEqual(self.client.get('/crm/export/csv/').status_code, 200)
+        self.assertContains(self.client.get('/'), 'Contacts (CRM)')
+        self.assertContains(self.client.get(f'/project/{self.project.pk}/files/'), '👥 People')
+        self.assertNotContains(self.client.get('/'), 'Tidy up')
+        self.assertNotContains(self.client.get('/crm/'), 'crm/roles/')
+        # superusers only: Roles list, delete, merge, removing a person from a project
+        self.assertEqual(self.client.get('/crm/roles/').status_code, 403)
+        self.assertEqual(self.client.post('/crm/roles/save/', {'action': 'add', 'name': 'Z'}).status_code, 403)
+        self.assertEqual(self.client.post(f'/crm/person/{pe.pk}/', {'action': 'delete'}).status_code, 403)
+        self.assertEqual(self.client.post(f'/crm/company/{o.pk}/', {'action': 'delete'}).status_code, 403)
+        self.assertEqual(self.client.post(f'/project/{self.project.pk}/people/{link.pk}/remove/').status_code, 403)
+        self.assertEqual(self.client.get('/tidy/').status_code, 403)
+        self.assertTrue(CrmPerson.objects.filter(pk=pe.pk).exists())
 
     def test_photo_library_layout(self):
         r = self.client.get('/photo-library/').content.decode()
@@ -557,13 +572,13 @@ class CrmStep2Tests(PhotoBase):
         self.assertTrue(self.client.post(f'/crm/note/company/{o.pk}/add/', {'text': 'Met at show'}).json()['ok'])
         self.assertContains(self.client.get(f'/crm/company/{o.pk}/'), 'Met at show')
 
-    def test_top_search_finds_people_for_superusers_only(self):
+    def test_top_search_finds_people_for_everyone(self):
         from projects.models import CrmPerson, CrmOrganisation
         CrmPerson.objects.create(name='Searchable Sam'); CrmOrganisation.objects.create(name='Searchable Works')
         types = {x['type'] for x in self.client.get('/api/so-search/?q=Searchable').json()}
         self.assertEqual(types, {'person', 'company'})
         User.objects.create_user('plain6', password='x'); self.client.login(username='plain6', password='x')
-        self.assertEqual(self.client.get('/api/so-search/?q=Searchable').json(), [])
+        self.assertEqual({x['type'] for x in self.client.get('/api/so-search/?q=Searchable').json()}, {'person', 'company'})
 
     def test_sidebar_is_more_compact(self):
         self.assertContains(self.client.get('/'), '.left-sidebar a{display:block;padding:.45rem 1.2rem;')
@@ -612,12 +627,12 @@ class CrmAddAndExportTests(PhotoBase):
         self.assertEqual(self.client.post('/crm/company/new/', {'name': 'big build'}).status_code, 409)
         self.assertEqual(self.client.post('/crm/company/new/', {'name': ''}).status_code, 400)
 
-    def test_add_buttons_are_superuser_only(self):
+    def test_add_and_export_open_to_everyone(self):
         User.objects.create_user('norm', password='x')
         self.client.logout(); self.client.login(username='norm', password='x')
-        self.assertEqual(self.client.post('/crm/person/new/', {'name': 'X'}).status_code, 403)
-        self.assertEqual(self.client.post('/crm/company/new/', {'name': 'X'}).status_code, 403)
-        self.assertEqual(self.client.get('/crm/export/csv/').status_code, 403)
+        self.assertEqual(self.client.post('/crm/person/new/', {'name': 'X Person'}).status_code, 200)
+        self.assertEqual(self.client.post('/crm/company/new/', {'name': 'X Company'}).status_code, 200)
+        self.assertEqual(self.client.get('/crm/export/csv/').status_code, 200)
 
     def test_csv_export_filtered_by_role(self):
         r = self.client.get('/crm/export/csv/?role=%d' % self.role.pk)
@@ -780,11 +795,13 @@ class CrmEmailTests(PhotoBase):
         self.assertEqual(subject, 'Hello')
         self.assertEqual({a for _, a in pairs}, {'a@corp.com', 'z@ezrshelving.com', 'c@corp.com'})
 
-    def test_needs_superuser_and_a_file(self):
+    def test_needs_a_file_and_a_login(self):
         self.assertEqual(self.client.post('/crm/email/upload/', {}).status_code, 400)
         User.objects.create_user('norm2', password='x')
         self.client.logout(); self.client.login(username='norm2', password='x')
-        self.assertEqual(self.upload().status_code, 403)
+        self.assertEqual(self.upload().status_code, 200)
+        self.client.logout()
+        self.assertEqual(self.upload().status_code, 302)           # not logged in -> login page
 
 
 def make_eml(subject='Unit 5 drawings', mid='<m1@x>', refs='', body='Hi\n\nDrawings attached.\n', atts=(), frm='Dianna Smith <dianna@archltd.co.uk>',
@@ -907,7 +924,7 @@ class ProjectEmailTests(PhotoBase):
         self.assertEqual(e.attachment_docs.count(), 1)
         self.assertIn('b.pdf', e.attachments_note)
 
-    def test_documents_list_nests_attachments_search_delete_and_superuser_only(self):
+    def test_documents_list_nests_attachments_search_and_delete_rules(self):
         from projects.models import ProjectDocument, ProjectEmail
         self.up(make_eml(atts=[('plan.pdf', b'x')]))
         rows = self.client.get('/project/%d/documents/' % self.project.pk).json()
@@ -932,25 +949,29 @@ class ProjectEmailTests(PhotoBase):
         r = self.client.get('/project/%d/emails/' % self.project.pk)
         self.assertEqual(r.status_code, 302)
         self.assertNotIn('✉ Emails', self.client.get('/project/%d/files/' % self.project.pk).content.decode())
-        # not superusers: stored emails and their attachments are hidden and cannot be downloaded
+        # normal users see, download, rename and drop emails, but cannot delete them
         em_doc = ProjectEmail.objects.get().document
         att_doc = ProjectDocument.objects.get(pk=att['id'])
         ProjectDocument.objects.create(project=self.project, name='Plain', doc_type='drawing', file_data=b'z', file_original_name='p.pdf')
         User.objects.create_user('norm3', password='x')
         self.client.logout(); self.client.login(username='norm3', password='x')
-        names = {r['name'] for r in self.client.get('/project/%d/documents/' % self.project.pk).json()}
-        self.assertEqual(names, {'Plain'})
-        self.assertEqual(self.client.get('/document/%d/download/' % em_doc.pk).status_code, 403)
-        self.assertEqual(self.client.get('/document/%d/download/' % att_doc.pk).status_code, 403)
+        rows3 = self.client.get('/project/%d/documents/' % self.project.pk).json()
+        self.assertEqual({r['name'] for r in rows3}, {'Plain', 'Unit 5 drawings', 'plan.pdf'})
+        flags = {r['name']: (r['can_edit'], r['can_delete']) for r in rows3}
+        self.assertEqual(flags, {'Plain': (True, True), 'Unit 5 drawings': (True, False), 'plan.pdf': (True, False)})
+        self.assertEqual(self.client.get('/document/%d/download/' % em_doc.pk).status_code, 200)
+        self.assertEqual(self.client.get('/document/%d/download/' % att_doc.pk).status_code, 200)
         self.assertEqual(self.client.post('/document/%d/delete/' % att_doc.pk).status_code, 403)
-        self.assertEqual(self.client.post('/document/%d/update/' % em_doc.pk, {'name': 'x'}).status_code, 403)
-        self.assertEqual(self.up(make_eml()).status_code, 403)
-        self.assertEqual(self.client.get('/project/%d/emails/%d/' % (self.project.pk, em['email_id'])).status_code, 403)
+        self.assertEqual(self.client.post('/document/%d/delete/' % em_doc.pk).status_code, 403)
+        self.assertEqual(self.client.post('/project/%d/emails/%d/delete/' % (self.project.pk, em['email_id'])).status_code, 403)
+        self.assertTrue(self.client.post('/document/%d/update/' % em_doc.pk, {'name': 'Renamed by a colleague'}).json()['ok'])
+        self.assertEqual(self.client.get('/project/%d/emails/%d/' % (self.project.pk, em['email_id'])).status_code, 200)
+        self.assertEqual(self.up(make_eml(subject='From a colleague', mid='<m9@x>')).status_code, 200)
         # deleting the email (as superuser) removes the stored file and its attachments too
         self.client.logout(); self.client.login(username='p1', password='x')
         self.client.post('/document/%d/delete/' % em_doc.pk)
-        self.assertEqual(ProjectEmail.objects.count(), 0)
-        self.assertEqual(ProjectDocument.objects.filter(project=self.project).count(), 1)   # only 'Plain' remains
+        self.assertEqual(list(ProjectEmail.objects.values_list('subject', flat=True)), ['From a colleague'])
+        self.assertEqual(ProjectDocument.objects.filter(project=self.project).count(), 2)   # 'Plain' + the colleague's email
 
     def test_rename_and_change_type(self):
         from projects.models import ProjectEmail
@@ -1017,7 +1038,7 @@ class ProjectEmailTests(PhotoBase):
         self.assertIn('To confirm (2)', h)                         # confirm them right on this tab
         User.objects.create_user('norm4', password='x')
         self.client.logout(); self.client.login(username='norm4', password='x')
-        self.assertEqual(self.client.post('/project/%d/people/email-drop/' % self.project.pk, {'files': SimpleUploadedFile('a.eml', make_eml())}).status_code, 403)
+        self.assertEqual(self.client.post('/project/%d/people/email-drop/' % self.project.pk, {'files': SimpleUploadedFile('a.eml', make_eml())}).status_code, 200)
 
     def test_dropping_email_in_documents_also_adds_its_people(self):
         from projects.models import CrmPerson, ProjectPerson
@@ -1355,15 +1376,15 @@ class InstallChecklistTests(PhotoBase):
         q = self._project(days=2, installation_date_type='month', installation_month='2099-01')
         self.assertFalse(self._post(q, 2).json()['warn'])
 
-    def test_superusers_only(self):
+    def test_open_to_all_users(self):
         from django.contrib.auth.models import User
         p = self._project()
         User.objects.create_user('norm6', password='x')
         self.client.logout(); self.client.login(username='norm6', password='x')
-        self.assertEqual(self._post(p, 3).status_code, 403)
+        self.assertEqual(self._post(p, 3).status_code, 200)
         h = self.client.get('/project/%d/report/' % p.pk).content.decode()
-        self.assertNotIn('id="cl-modal"', h)
-        self.assertNotIn('Open checklist', h)
+        self.assertIn('id="cl-modal"', h)
+        self.assertIn('Open checklist', h)
 
 
 class ContactsSortByCompanyTests(PhotoBase):
@@ -1409,10 +1430,34 @@ class ContactsSortByCompanyTests(PhotoBase):
         flat = list(csv.reader(io.StringIO(self.client.get('/crm/export/csv/?sort=name').content.decode('utf-8-sig'))))
         self.assertEqual([x[0] for x in flat[1:]], ['Amy Arch', 'Bob Arch', 'Cy Solo', 'Zoe Zed'])
 
-    def test_superusers_only(self):
+    def test_open_to_everyone(self):
         User.objects.create_user('norm7', password='x')
         self.client.logout(); self.client.login(username='norm7', password='x')
-        self.assertEqual(self.client.get('/crm/?group=company').status_code, 403)
+        self.assertEqual(self.client.get('/crm/?group=company').status_code, 200)
+
+
+class RolesOrderTests(PhotoBase):
+    def test_roles_page_lists_in_saved_order_and_reorder_saves(self):
+        from projects.models import ContactRole
+        a = ContactRole.objects.create(name='Aaa', sort_order=3)
+        b = ContactRole.objects.create(name='Bbb', sort_order=1)
+        c = ContactRole.objects.create(name='Ccc', sort_order=2)
+        h = self.client.get('/crm/roles/').content.decode()
+        self.assertLess(h.index('value="Bbb"'), h.index('value="Ccc"'))
+        self.assertLess(h.index('value="Ccc"'), h.index('value="Aaa"'))
+        self.assertIn('role-grip', h)
+        self.assertNotIn("move(this,'up')", h)
+        r = self.client.post('/crm/roles/save/', {'action': 'reorder', 'order': '%d,%d,%d' % (c.pk, a.pk, b.pk)})
+        self.assertTrue(r.json()['ok'])
+        ours = lambda: [x.name for x in ContactRole.objects.all() if x.name in ('Aaa', 'Bbb', 'Ccc')]
+        self.assertEqual(ours(), ['Ccc', 'Aaa', 'Bbb'])
+        h = self.client.get('/crm/roles/').content.decode()
+        self.assertLess(h.index('value="Ccc"'), h.index('value="Aaa"'))
+        self.assertLess(h.index('value="Aaa"'), h.index('value="Bbb"'))
+        # ids left out of the list keep their place at the end
+        self.client.post('/crm/roles/save/', {'action': 'reorder', 'order': '%d' % b.pk})
+        self.assertEqual(ContactRole.objects.first().name, 'Bbb')
+        self.assertEqual(ours(), ['Bbb', 'Ccc', 'Aaa'])
 
 
 class ThemeControlsTests(PhotoBase):

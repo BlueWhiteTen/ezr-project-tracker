@@ -36,7 +36,7 @@
         <div class="crm-row"><textarea class="crm-in" name="notes" rows="4" placeholder="Notes" style="flex:1;">{{ org.notes }}</textarea></div>
         <button class="btn btn-primary btn-sm">Save</button>
       </form>
-      <form method="post" onsubmit="return confirm('Delete this company? Its people stay in Contacts without a company.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete company</button></form>
+      {% if request.user.is_superuser %}<form method="post" onsubmit="return confirm('Delete this company? Its people stay in Contacts without a company.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete company</button></form>{% endif %}
     </div>
   </div>
 </div>

@@ -15,7 +15,7 @@
       <b>{{ n.get_kind_display }}</b> - {{ n.text|linebreaksbr }}
       {% if n.follow_up %}<div style="font-size:.76rem;color:var(--acc);">⏰ Follow up {{ n.follow_up|date:"j M Y" }}{% if n.reminder and n.reminder.sent %} (reminder sent){% endif %}</div>{% endif %}
       <small style="display:block;color:var(--mut);">{{ n.created_at|date:"j M Y, H:i" }}{% if n.created_by %} · {{ n.created_by.get_full_name|default:n.created_by.username }}{% endif %}
-        · <a class="crm-l" style="font-weight:500;" onclick="delNote({{ n.pk }})">delete</a></small>
+        {% if request.user.is_superuser %}· <a class="crm-l" style="font-weight:500;" onclick="delNote({{ n.pk }})">delete</a>{% endif %}</small>
     </div>
     {% empty %}<div style="color:var(--mut);font-size:.85rem;">Nothing recorded yet.</div>{% endfor %}
   </div>

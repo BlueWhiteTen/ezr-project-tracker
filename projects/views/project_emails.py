@@ -1,4 +1,4 @@
-"""Emails stored on a project (superusers only for now). Drag an email onto the project's Documents page:
+"""Emails stored on a project . Drag an email onto the project's Documents page:
 the email file is kept as a document (titled with its subject, editable), each attachment becomes its own
 document connected to it, the people on it go on the project's People list as "to confirm", and a newer
 copy of the same conversation replaces the older stored one."""
@@ -13,6 +13,8 @@ from django.views.decorators.http import require_POST
 
 from ..fields import abs_path
 from ..models import Project, ProjectDocument, ProjectEmail, ProjectEmailAttachment
+from django.contrib.auth.decorators import login_required
+
 from .crm import superuser_only
 from .crm_email import read_email_full, suggest_from_email
 
@@ -204,13 +206,13 @@ def ensure_converted(project):
 
 # ── views ───────────────────────────────────────────────────────────────────────
 
-@superuser_only
+@login_required
 def project_emails(request, pk):
     """The Emails tab is now part of the Documents page."""
     return redirect('project_files_page', pk=pk)
 
 
-@superuser_only
+@login_required
 @require_POST
 def project_email_upload(request, pk):
     project = get_object_or_404(Project, pk=pk)
@@ -239,7 +241,7 @@ def project_email_upload(request, pk):
     return JsonResponse(res)
 
 
-@superuser_only
+@login_required
 @require_POST
 def project_people_email_drop(request, pk):
     """Drop an email on the People tab: only the people on it are added (as "to confirm"); the email is not stored."""
@@ -264,7 +266,7 @@ def project_people_email_drop(request, pk):
     return JsonResponse(res)
 
 
-@superuser_only
+@login_required
 def project_email_attachment(request, pk, att_pk):
     """Old route for attachments stored before the merge; they are documents now."""
     from django.http import HttpResponse
@@ -275,7 +277,7 @@ def project_email_attachment(request, pk, att_pk):
     return resp
 
 
-@superuser_only
+@login_required
 def project_email_detail(request, pk, email_pk):
     e = get_object_or_404(ProjectEmail.objects.select_related('update_of'), pk=email_pk, project_id=pk)
     return JsonResponse({'ok': True, 'subject': e.subject, 'sender': e.sender, 'to': e.to_text, 'cc': e.cc_text,
@@ -291,7 +293,7 @@ def project_email_delete(request, pk, email_pk):
     return JsonResponse({'ok': True})
 
 
-@superuser_only
+@login_required
 @require_POST
 def project_email_resolve(request, pk, email_pk):
     """For an email that looks like a newer copy of another: 'replace' the old one, or 'keep' both."""

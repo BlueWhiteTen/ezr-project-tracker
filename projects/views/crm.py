@@ -1,5 +1,5 @@
 """CRM: stakeholders (architects, contractors, ...) linked to projects through a role.
-For now everything here is for superusers only."""
+Everyone who is logged in can view, add and edit; deleting, merging and the Roles list are superusers only."""
 from functools import wraps
 
 from django.contrib.auth.decorators import login_required
@@ -37,7 +37,7 @@ def _ctx_base():
 
 # ── Project: the "People" tab ───────────────────────────────────────────────────
 
-@superuser_only
+@login_required
 def project_people(request, pk):
     project = get_object_or_404(Project, pk=pk)
     links = (project.people_links.select_related('person__organisation', 'role')
@@ -53,7 +53,7 @@ def project_people(request, pk):
     return render(request, 'projects/project_people.html', ctx)
 
 
-@superuser_only
+@login_required
 def crm_search(request):
     q = (request.GET.get('q') or '').strip()
     people, contacts, orgs = [], [], []
@@ -79,7 +79,7 @@ def _org_for_customer(cp):
     return org
 
 
-@superuser_only
+@login_required
 @require_POST
 def project_people_add(request, pk):
     project = get_object_or_404(Project, pk=pk)
@@ -167,7 +167,7 @@ def _company_groups(people):
     return groups
 
 
-@superuser_only
+@login_required
 def crm_contacts(request):
     q = (request.GET.get('q') or '').strip()
     view = request.GET.get('view', 'people')
@@ -201,11 +201,13 @@ def _project_rows(links):
     return [{'project': l.project, 'role': l.role, 'note': l.note, 'who': getattr(l, 'who', None)} for l in links]
 
 
-@superuser_only
+@login_required
 def crm_person(request, pk):
     person = get_object_or_404(CrmPerson.objects.select_related('organisation'), pk=pk)
     if request.method == 'POST':
         if request.POST.get('action') == 'delete':
+            if not request.user.is_superuser:
+                return HttpResponseForbidden('Only superusers can delete contacts.')
             person.delete()
             return redirect('crm_contacts')
         if request.POST.get('action') == 'usual_role':      # future projects only; past project roles are not touched
@@ -231,11 +233,13 @@ def crm_person(request, pk):
     return render(request, 'projects/crm_person.html', ctx)
 
 
-@superuser_only
+@login_required
 def crm_company(request, pk):
     org = get_object_or_404(CrmOrganisation, pk=pk)
     if request.method == 'POST':
         if request.POST.get('action') == 'delete':
+            if not request.user.is_superuser:
+                return HttpResponseForbidden('Only superusers can delete companies.')
             org.delete()
             return redirect('crm_contacts')
         org.name = _clean(request, 'name', 200) or org.name
@@ -272,7 +276,7 @@ def crm_company(request, pk):
 
 @superuser_only
 def crm_roles(request):
-    return render(request, 'projects/crm_roles.html', {'roles': ContactRole.objects.annotate(n=Count('links'))})
+    return render(request, 'projects/crm_roles.html', {'roles': ContactRole.objects.annotate(n=Count('links')).order_by('sort_order', 'name', 'pk')})
 
 
 @superuser_only
@@ -280,6 +284,16 @@ def crm_roles(request):
 def crm_roles_save(request):
     action = request.POST.get('action', '')
     name = _clean(request, 'name', 80)
+    if action == 'reorder':
+        ids = [int(x) for x in (request.POST.get('order') or '').split(',') if x.strip().isdigit()]
+        have = {r.pk: r for r in ContactRole.objects.all()}
+        ordered = [have[i] for i in ids if i in have]
+        ordered += [r for r in ContactRole.objects.order_by('sort_order', 'name', 'pk') if r.pk not in set(ids)]
+        for n, r in enumerate(ordered, 1):
+            if r.sort_order != n:
+                r.sort_order = n
+                r.save(update_fields=['sort_order'])
+        return JsonResponse({'ok': True})
     if action == 'add':
         if not name:
             return JsonResponse({'ok': False, 'error': 'Give the role a name'}, status=400)
@@ -331,7 +345,7 @@ def people_on_customer_projects(customer, projects):
 
 # ── Notes / call log with optional follow-up reminder ───────────────────────────
 
-@superuser_only
+@login_required
 @require_POST
 def crm_note_add(request, kind, pk):
     import datetime
@@ -379,7 +393,7 @@ def _person_url(p):
     return reverse('crm_person', args=[p.pk])
 
 
-@superuser_only
+@login_required
 @require_POST
 def crm_person_create(request):
     name = _clean(request, 'name', 200)
@@ -407,7 +421,7 @@ def crm_person_create(request):
     return JsonResponse({'ok': True, 'url': _person_url(person)})
 
 
-@superuser_only
+@login_required
 @require_POST
 def crm_company_create(request):
     from django.urls import reverse
@@ -439,7 +453,7 @@ def _export_rows(request):
              p.email, p.phone, p.n_projects] for p in people]
 
 
-@superuser_only
+@login_required
 def crm_export(request, fmt):
     import csv
     from django.http import HttpResponse

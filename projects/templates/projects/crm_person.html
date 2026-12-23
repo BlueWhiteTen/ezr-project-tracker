@@ -33,7 +33,7 @@
       <div class="crm-row"><textarea class="crm-in" name="notes" rows="5" placeholder="Notes, e.g. prefers drawings as PDF + DWG" style="flex:1;">{{ person.notes }}</textarea></div>
       <button class="btn btn-primary btn-sm">Save</button>
     </form>
-    <form method="post" onsubmit="return confirm('Delete this person from Contacts? They are removed from every project.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete person</button></form>
+    {% if request.user.is_superuser %}<form method="post" onsubmit="return confirm('Delete this person from Contacts? They are removed from every project.')" style="margin-top:.6rem;">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-sm" style="background:var(--red);color:#fff;border:none;">Delete person</button></form>{% endif %}
   </div>
 </div>
 {% include "projects/_crm_notes.html" %}

@@ -969,7 +969,7 @@ def so_search(request):
              'status': po.status, 'project_id': po.project_id, 'project_name': po.project.project_name if po.project else None}
             for po in pos
         ]
-        if request.user.is_superuser:
+        if True:                                   # Contacts search is open to everyone now
             from ..models import CrmPerson, CrmOrganisation
             for pr in CrmPerson.objects.filter(pending=False).filter(Q(name__icontains=q) | Q(organisation__name__icontains=q)).select_related('organisation')[:5]:
                 results.append({'type': 'person', 'id': pr.id, 'name': pr.name,

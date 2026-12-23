@@ -10,7 +10,7 @@
 .doc-row{display:flex;align-items:center;gap:.6rem;padding:.4rem 0;border-bottom:.5px solid var(--bdr);font-size:.85rem;}
 .doc-row.child{margin-left:1.6rem;padding-left:.6rem;border-left:2px solid var(--acc-bdr);background:rgba(37,99,235,.03);}
 .doc-row.email-row{background:var(--acc-bg);}
-.doc-type-sel{width:150px;flex-shrink:0;font-size:.74rem;padding:.2rem .3rem;}
+.doc-type-sel{flex:1 1 auto;min-width:0;width:auto;font-size:.74rem;padding:.2rem 1.5rem .2rem .45rem;text-overflow:ellipsis;}
 .doc-title{flex:1;min-width:0;display:flex;align-items:center;gap:.4rem;}
 .doc-title a{color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
 .doc-title input{flex:1;min-width:0;font-size:.85rem;padding:.2rem .45rem;}
@@ -29,10 +29,10 @@
 <div class="form-card col-list" style="border-color:rgba(37,99,235,.3);background:rgba(37,99,235,.03);">
         <div class="section-title" style="color:#2563eb;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;">
           <span style="flex:1;">Documents</span>
-          {% if request.user.is_superuser %}<input type="search" id="doc-search" class="form-input" placeholder="Search documents and emails..." style="max-width:260px;font-size:.8rem;padding:.3rem .6rem;text-transform:none;letter-spacing:0;font-weight:400;" oninput="searchDocs()">{% endif %}
+          {% if True %}<input type="search" id="doc-search" class="form-input" placeholder="Search documents and emails..." style="max-width:260px;font-size:.8rem;padding:.3rem .6rem;text-transform:none;letter-spacing:0;font-weight:400;" oninput="searchDocs()">{% endif %}
         </div>
         <div id="doc-head" style="display:none;align-items:center;gap:.6rem;padding:.3rem 0;border-bottom:1px solid var(--bdr);font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);">
-          <span style="width:150px;flex-shrink:0;">Type</span>
+          <span style="width:210px;flex-shrink:0;">Type</span>
           <span style="flex:1;">Title</span>
           <span style="width:84px;flex-shrink:0;">Upload date</span>
           <span style="width:110px;flex-shrink:0;">Uploader</span>
@@ -47,7 +47,7 @@
         <div id="doc-dropzone" style="border:2px dashed rgba(37,99,235,.3);border-radius:var(--rad);padding:.75rem;background:rgba(37,99,235,.03);">
           <div class="form-group" style="margin-bottom:.5rem;">
             <label class="form-label">Files <span style="font-weight:400;color:var(--mut2);">(select one or several, or drag &amp; drop here)</span></label>
-            {% if request.user.is_superuser %}<div style="font-size:.76rem;color:var(--mut);margin-bottom:.4rem;">✉ <b>Emails:</b> drag one straight from Outlook (or choose a saved .eml / .msg). It is stored with its subject as the title (you can rename it), each attachment is saved as its own document connected to it, and the people on it are added to the project's 👥 People as “to confirm”.</div>{% endif %}
+            {% if True %}<div style="font-size:.76rem;color:var(--mut);margin-bottom:.4rem;">✉ <b>Emails:</b> drag one straight from Outlook (or choose a saved .eml / .msg). It is stored with its subject as the title (you can rename it), each attachment is saved as its own document connected to it, and the people on it are added to the project's 👥 People as “to confirm”.</div>{% endif %}
             <label style="display:flex;align-items:center;gap:.6rem;cursor:pointer;background:var(--surf);border:1px solid var(--bdr);border-radius:var(--rad);padding:.5rem .75rem;font-size:.85rem;color:var(--txt2);" for="doc-file">
               <span style="background:#2563eb;color:#fff;border-radius:4px;padding:3px 10px;font-size:.75rem;font-weight:600;flex-shrink:0;">Choose files</span>
               <span id="doc-file-name">No files chosen</span>
@@ -64,7 +64,7 @@
 </div>
 <script>
 // ── Document upload ──────────────────────────────────────────────────────────
-const IS_SU = {% if request.user.is_superuser %}true{% else %}false{% endif %};
+const IS_SU = true;                      // everyone can use the email drop now; only deleting emails is for superusers
 const DOC_TYPES = [{% for v, n in doc_types %}['{{ v }}', "{{ n|escapejs }}"],{% endfor %}];
 const PROJECT_PK = {{ project.pk }};
 const CSRF = '{{ csrf_token }}';
@@ -192,10 +192,10 @@ async function uploadDoc(pk){
 // ── The list ─────────────────────────────────────────────────────────────────
 function typeCell(d){
   if(d.can_edit){
-    return `<span style="width:150px;flex-shrink:0;display:flex;align-items:center;gap:.35rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.66rem;background:var(--acc-bg);color:var(--acc);padding:1px 5px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span>
+    return `<span style="width:210px;flex-shrink:0;display:flex;align-items:center;gap:.35rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.66rem;background:var(--acc-bg);color:var(--acc);padding:1px 5px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span>
       <select class="form-input doc-type-sel" onchange="setDocType(${d.id}, this)" title="Change the type">${DOC_TYPES.map(([v,n]) => `<option value="${v}" ${v===d.type?'selected':''}>${esc(n)}</option>`).join('')}</select></span>`;
   }
-  return `<span style="width:150px;flex-shrink:0;display:flex;align-items:center;gap:.4rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.7rem;background:var(--acc-bg);color:var(--acc);padding:1px 6px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span><span style="font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.doc_type)}</span></span>`;
+  return `<span style="width:210px;flex-shrink:0;display:flex;align-items:center;gap:.4rem;overflow:hidden;"><span style="font-family:var(--fm);font-size:.7rem;background:var(--acc-bg);color:var(--acc);padding:1px 6px;border-radius:3px;flex-shrink:0;">${esc(d.ext)}</span><span style="font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.doc_type)}</span></span>`;
 }
 function docRowHtml(d){
   const isEmail = d.email_id != null;
@@ -208,7 +208,7 @@ function docRowHtml(d){
       ${d.can_edit ? `<button type="button" class="doc-mini" title="Rename" onclick="renameDoc(${d.id}, this)">✏</button>` : ''}</span>
     <span style="width:84px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;">${esc(d.uploaded_date || '')}</span>
     <span style="width:110px;flex-shrink:0;font-size:.72rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(d.uploaded_by)}</span>
-    <button onclick="deleteDoc(${d.id}, ${isEmail ? 'true' : 'false'}, ${d.n_attachments || 0})" title="Delete" style="width:30px;background:none;border:none;color:var(--red);cursor:pointer;font-size:.9rem;padding:2px 6px;flex-shrink:0;">✕</button>`;
+    ${d.can_delete === false ? '<span style="width:30px;flex-shrink:0;"></span>' : `<button onclick="deleteDoc(${d.id}, ${isEmail ? 'true' : 'false'}, ${d.n_attachments || 0})" title="Delete" style="width:30px;background:none;border:none;color:var(--red);cursor:pointer;font-size:.9rem;padding:2px 6px;flex-shrink:0;">✕</button>`}`;
 }
 function syncDocHead(){
   const l = document.getElementById('doc-list'), h = document.getElementById('doc-head');

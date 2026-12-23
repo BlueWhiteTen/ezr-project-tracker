@@ -499,7 +499,7 @@ def customer_detail(request, pk):
 
     from ..countries import COUNTRIES
     crm_people = None
-    if request.user.is_superuser:
+    if True:
         from .crm import people_on_customer_projects
         crm_people = people_on_customer_projects(customer, projects)
     return render(request, 'projects/customer_detail.html', {

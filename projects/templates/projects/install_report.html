@@ -53,7 +53,7 @@
   <div class="report-layout">
     <div>
       <div class="col-head">Pre-installation</div>
-      {% if user.is_superuser and cl_sections %}
+      {% if cl_sections %}
       <div class="form-card" id="cl-card">
         <div class="section-title">Installation checklist</div>
         <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;">
@@ -61,7 +61,7 @@
           <span id="cl-chip" class="cl-chip"></span>
         </div>
         <div id="cl-warn" class="cl-warnline" style="display:none;"></div>
-        <div style="font-size:.78rem;color:var(--mut);margin-top:.5rem;">Confirm these with the customer before the install. Only superusers see this for now.</div>
+        <div style="font-size:.78rem;color:var(--mut);margin-top:.5rem;">Confirm these with the customer before the install.</div>
       </div>
       {% endif %}
       <div class="form-card">
@@ -300,7 +300,7 @@
 })();
 </script>
 
-{% if user.is_superuser and cl_sections %}
+{% if cl_sections %}
 <!-- Installation checklist -->
 <div id="cl-overlay" onclick="closeChecklist()"></div>
 <div id="cl-modal" role="dialog" aria-label="Installation checklist">
